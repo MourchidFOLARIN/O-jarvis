@@ -17,7 +17,7 @@ from typing import Literal
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from ojarvis.conversations.phrases import phrase
+from ojarvis.conversations.phrases import Touche, fusionner, phrase
 from ojarvis.conversations.store import ConversationRecord, ConversationStore
 from ojarvis.core.logs import get_logger
 from ojarvis.core.text import plain_text
@@ -39,9 +39,6 @@ APERCU = 160
 #: Les messages lus au plus pour les mots, les mieux classés d'abord.
 _MAX_MOTS = 500
 
-#: Une demande trouvée par le sens : son score, et le rang de la phrase de la réponse qui
-#: ressemble (None : c'est l'échange entier).
-Touche = tuple[float, int | None]
 #: Une conversation retenue : son score, comment elle a été trouvée, et son aperçu.
 Retenue = tuple[float, Via, str]
 
@@ -125,13 +122,10 @@ class HistorySearch:
             log.warning("history_vector_search_unavailable")
             return
         k = max(limit, 20)
-        touches: dict[int, Touche] = {
-            demande_id: (score, None)
-            for demande_id, score in await self._conversations.index.search(vecteur, k * 3)
-        }
-        for demande_id, rang, score in await self._conversations.phrases.chercher(vecteur, k):
-            if demande_id not in touches or score > touches[demande_id][0]:
-                touches[demande_id] = (score, rang)
+        touches = fusionner(
+            await self._conversations.index.search(vecteur, k * 3),
+            await self._conversations.phrases.chercher(vecteur, k),
+        )
         retenues = {d: t for d, t in touches.items() if t[0] >= self.seuil}
         if not retenues:
             return

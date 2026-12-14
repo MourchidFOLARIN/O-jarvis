@@ -33,6 +33,9 @@ class Question:
     texte: str
     attendue: str | None
     genre: Genre
+    #: Pour un détail : un mot du passage utile. S'il arrive au modèle, le détail aussi
+    #: (context_bench.py).
+    temoin: str | None = None
 
 
 def conv(ident: str, titre: str, *paires: tuple[str, str]) -> Conversation:
@@ -492,8 +495,8 @@ CONVERSATIONS: tuple[Conversation, ...] = (
 )
 
 
-def q(texte: str, attendue: str | None, genre: Genre) -> Question:
-    return Question(texte, attendue, genre)
+def q(texte: str, attendue: str | None, genre: Genre, temoin: str | None = None) -> Question:
+    return Question(texte, attendue, genre, temoin)
 
 
 QUESTIONS: tuple[Question, ...] = (
@@ -521,18 +524,33 @@ QUESTIONS: tuple[Question, ...] = (
     q("ce qu'il faut penser à faire avant de changer de logement", "demenagement", "sens"),
     q("faire moi-même une sauce pour les spaghettis", "sauce", "sens"),
     q("poser l'index sur toutes les cordes du manche", "guitare", "sens"),
-    q("combien de temps laisser reposer la viande après le four", "poulet", "detail"),
-    q("quel canal choisir pour ne pas gêner les voisins", "wifi", "detail"),
-    q("réduire la place prise par les journaux du système", "ubuntu", "detail"),
-    q("où goûter les petits flans portugais d'origine", "lisbonne", "detail"),
-    q("les écrans le soir empêchent-ils de s'endormir ?", "sommeil", "detail"),
-    q("se verser une part d'épargne dès que le salaire tombe", "budget", "detail"),
-    q("combien de mémoire vive pour du montage", "ordinateur", "detail"),
-    q("sous quel nom de fichier envoyer ma lettre", "lettre", "detail"),
-    q("une séance de vitesse avec des répétitions courtes", "course", "detail"),
-    q("les relevés de compteurs le jour du départ", "demenagement", "detail"),
-    q("combien coûtent des plaquettes neuves", "freins", "detail"),
-    q("à quoi sert ncdu", "ubuntu", "detail"),
+    q(
+        "combien de temps laisser reposer la viande après le four",
+        "poulet",
+        "detail",
+        "reposer 10 minutes",
+    ),
+    q("quel canal choisir pour ne pas gêner les voisins", "wifi", "detail", "le 1, le 6 ou le 11"),
+    q("réduire la place prise par les journaux du système", "ubuntu", "detail", "journalctl"),
+    q("où goûter les petits flans portugais d'origine", "lisbonne", "detail", "pastéis de nata"),
+    q("les écrans le soir empêchent-ils de s'endormir ?", "sommeil", "detail", "lumière bleue"),
+    q(
+        "se verser une part d'épargne dès que le salaire tombe",
+        "budget",
+        "detail",
+        "virement automatique",
+    ),
+    q("combien de mémoire vive pour du montage", "ordinateur", "detail", "32 Go"),
+    q("sous quel nom de fichier envoyer ma lettre", "lettre", "detail", "Prénom-Nom-lettre.pdf"),
+    q("une séance de vitesse avec des répétitions courtes", "course", "detail", "6 fois 400 m"),
+    q(
+        "les relevés de compteurs le jour du départ",
+        "demenagement",
+        "detail",
+        "relevé des compteurs",
+    ),
+    q("combien coûtent des plaquettes neuves", "freins", "detail", "80 et 150 €"),
+    q("à quoi sert ncdu", "ubuntu", "detail", "outil en terminal"),
     q("minuteur", "minuteur", "mots"),
     q("Lisbonne", "lisbonne", "mots"),
     q("pneus hiver", "pneus", "mots"),

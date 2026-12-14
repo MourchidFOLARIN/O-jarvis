@@ -197,9 +197,9 @@ async def test_a_new_embedding_model_indexes_past_exchanges(db: Database) -> Non
     await first.add_message(talk.id, "user", "Et le soir ?")  # sans réponse : rien à indexer
     after = ConversationStore(db, HashEmbedder())
     await after.start()
-    assert await after.recall("café matin") == []
+    assert await after.bibliotheque.rappeler("café matin") == []
     assert await after.index_missing() == 1
-    assert [r.message.id for r in await after.recall("café matin")] == [user.id]
+    assert [p.demande_id for p in await after.bibliotheque.rappeler("café matin")] == [user.id]
     assert await after.index_missing() == 0
 
 
@@ -248,10 +248,11 @@ async def test_recall_finds_other_conversations_only(conversations: Conversation
     reply = await conversations.add_message(first.id, "assistant", "Pixel a bon goût.")
     await conversations.index_exchange(user, reply)
     second = await conversations.create("app")
-    found = await conversations.recall("Que mange Pixel le chat ?", exclude_conversation=second.id)
+    bibliotheque = conversations.bibliotheque
+    found = await bibliotheque.rappeler("Que mange Pixel le chat ?", sauf=second.id)
     assert found
-    assert "Jarvis : Pixel a bon goût." in found[0].message.content
-    assert await conversations.recall("Pixel", exclude_conversation=first.id) == []
+    assert "Jarvis : Pixel a bon goût." in found[0].texte
+    assert await bibliotheque.rappeler("Pixel", sauf=first.id) == []
 
 
 def test_estimate_tokens_and_french_date() -> None:

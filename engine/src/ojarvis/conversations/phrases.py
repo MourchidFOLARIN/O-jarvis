@@ -25,6 +25,22 @@ log = get_logger(__name__)
 
 #: Une longue réponse et la demande juste avant elle : (id de la demande, demande, réponse).
 Echange = tuple[int, str, str]
+#: Une demande trouvée par le sens : son score, et le rang de la phrase de la réponse qui
+#: ressemble (None : c'est l'échange entier).
+Touche = tuple[float, int | None]
+
+
+def fusionner(
+    echanges: list[tuple[int, float]], par_phrase: list[tuple[int, int, float]]
+) -> dict[int, Touche]:
+    """Pour chaque demande, sa meilleure ressemblance : l'échange entier (`(id, score)`, de
+    `ConversationStore.index`) ou une phrase de sa réponse (`(id, rang, score)`, de
+    `PhrasesDesReponses.chercher`). La même règle pour l'Historique et pour le contexte."""
+    touches: dict[int, Touche] = {demande_id: (score, None) for demande_id, score in echanges}
+    for demande_id, rang, score in par_phrase:
+        if demande_id not in touches or score > touches[demande_id][0]:
+            touches[demande_id] = (score, rang)
+    return touches
 
 
 def phrase(reponse: str, rang: int) -> str | None:

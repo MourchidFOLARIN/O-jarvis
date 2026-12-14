@@ -1,17 +1,19 @@
 """Conversations et messages, et leurs vecteurs pour les retrouver par le sens.
 
-La recherche de l'Historique est dans `ojarvis.conversations.search`."""
+La recherche de l'Historique est dans `ojarvis.conversations.search` ; les anciens échanges
+rappelés au modèle (le contexte), dans `ojarvis.conversations.bibliotheque`."""
 
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
+from ojarvis.conversations.bibliotheque import Bibliotheque
 from ojarvis.conversations.phrases import PhrasesDesReponses
 from ojarvis.core.clock import utc_now
 from ojarvis.core.errors import InvalidInputError, NotFoundError
@@ -75,15 +77,6 @@ class MessageRecord:
         )
 
 
-@dataclass(frozen=True, slots=True)
-class Recollection:
-    """Un passage d'une autre conversation, retrouvé par le sens."""
-
-    message: MessageRecord
-    conversation_title: str
-    score: float
-
-
 class ConversationStore:
     def __init__(self, db: Database, embedder: Embedder) -> None:
         self._db = db
@@ -93,6 +86,8 @@ class ConversationStore:
         self.requests = VectorIndex(db, "requete", embedder.model_id, embedder.dim)
         #: Les phrases des longues réponses, pour retrouver une conversation par un détail.
         self.phrases = PhrasesDesReponses(db, embedder)
+        #: Les échanges rappelés au modèle quand ta question en parle (le contexte).
+        self.bibliotheque = Bibliotheque(db, embedder, self.index, self.phrases)
 
     async def start(self) -> None:
         await self.index.ensure()
@@ -416,53 +411,5 @@ class ConversationStore:
             )
             found = [(MessageRecord.of(r), round(hits[r.id], 4)) for r in rows]
             return sorted(found, key=lambda pair: -pair[1])
-
-        return await self._db.run(load)
-
-    async def recall(
-        self, query: str, *, exclude_conversation: str | None = None, k: int = 4
-    ) -> list[Recollection]:
-        """Échanges d'autres conversations proches de la question."""
-        try:
-            vector = (await self._embedder.embed([query], "query"))[0]
-        except Exception:
-            return []
-        hits = await self.index.search(vector, k * 3)
-        if not hits:
-            return []
-        scores = dict(hits)
-
-        def load(session: Session) -> list[Recollection]:
-            result: list[Recollection] = []
-            rows = session.execute(
-                select(ChatMessage, Conversation.title)
-                .join(Conversation, Conversation.id == ChatMessage.conversation_id)
-                .where(ChatMessage.id.in_(list(scores)))
-            ).all()
-            for message, title in rows:
-                if message.conversation_id == exclude_conversation:
-                    continue
-                reply = session.scalar(
-                    select(ChatMessage)
-                    .where(
-                        ChatMessage.conversation_id == message.conversation_id,
-                        ChatMessage.id > message.id,
-                        ChatMessage.role == "assistant",
-                    )
-                    .order_by(ChatMessage.id)
-                    .limit(1)
-                )
-                content = message.content
-                if reply is not None:
-                    content = f"Toi : {message.content}\nJarvis : {reply.content}"
-                result.append(
-                    Recollection(
-                        replace(MessageRecord.of(message), content=content),
-                        str(title),
-                        round(scores[message.id], 4),
-                    )
-                )
-            result.sort(key=lambda r: -r.score)
-            return result[:k]
 
         return await self._db.run(load)

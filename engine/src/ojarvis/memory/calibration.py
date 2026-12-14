@@ -21,9 +21,10 @@ class Calibration:
     #: Le score d'un souvenir trouvé seulement par les mots : juste sous le seuil de pertinence,
     #: pour qu'une bonne réponse par le sens passe devant.
     word_score: float
-    #: En dessous, une conversation trouvée par le sens reste hors de la recherche de
-    #: l'Historique. Plus haut que `relevance_floor` : chaque phrase des longues réponses y a
-    #: son vecteur, et la meilleure de beaucoup de phrases monte plus haut.
+    #: En dessous, un échange trouvé par le sens dans tes anciennes conversations est écarté :
+    #: de la recherche de l'Historique, et du contexte (`ojarvis.conversations.bibliotheque`).
+    #: Plus haut que `relevance_floor` : chaque phrase des longues réponses y a son vecteur, et
+    #: la meilleure de beaucoup de phrases monte plus haut.
     history_floor: float
 
 
@@ -34,7 +35,9 @@ CALIBRATIONS: dict[str, Calibration] = {
     # 0,73-0,99, deux demandes différentes 0,59-0,80.
     # Historique, mesuré le 13/12/2026 par tools/history_bench.py (27 conversations et 57
     # questions inventées) : à 0,74, 41 bonnes conversations sur 43 restent, et 12 recherches
-    # sans réponse sur 14 ne rendent rien.
+    # sans réponse sur 14 ne rendent rien. Le même seuil pour le contexte (tools/context_bench.py,
+    # 14/12/2026) : à 0,71, presque un échange hors sujet par question l'accompagnait ; à 0,74,
+    # un sur quatre, pour une bonne conversation et un détail de moins sur 43.
     "eg2": Calibration(
         relevance_floor=0.69,
         duplicate=0.94,

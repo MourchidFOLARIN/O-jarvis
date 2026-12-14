@@ -215,7 +215,10 @@ class ContextEngine:
         self._memory = memory
         self._conversations = conversations
         self._graph = graph
-        self._floor = calibration(embedder_id).relevance_floor
+        seuils = calibration(embedder_id)
+        self._floor = seuils.relevance_floor
+        #: Les anciens échanges : le seuil de l'Historique, même index et même règle.
+        self._recall_floor = seuils.history_floor
         self._clock = clock
         self._timezone = timezone
 
@@ -376,20 +379,17 @@ class ContextEngine:
         return items, searched
 
     async def _recall_section(self, user_text: str, conversation_id: str) -> list[ContextItem]:
-        """Échanges d'autres conversations, retrouvés par le sens."""
+        """Échanges d'autres conversations, retrouvés par le sens, ou par une phrase de leur
+        longue réponse (`ojarvis.conversations.bibliotheque`)."""
         items: list[ContextItem] = []
-        for recollection in await self._conversations.recall(
-            user_text, exclude_conversation=conversation_id, k=4
+        for passage in await self._conversations.bibliotheque.rappeler(
+            user_text, sauf=conversation_id, k=4
         ):
-            text = f"« {recollection.conversation_title} » — {recollection.message.content}"[:600]
+            text = f"« {passage.titre} » — {passage.texte}"[:600]
             item = ContextItem(
-                "souvenir",
-                str(recollection.message.id),
-                text,
-                recollection.score,
-                estimate_tokens(text),
+                "souvenir", str(passage.demande_id), text, passage.score, estimate_tokens(text)
             )
-            if recollection.score < self._floor + 0.02:
+            if passage.score < self._recall_floor:
                 item.reason = "trop peu pertinent"
             items.append(item)
         return items
