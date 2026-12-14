@@ -33,7 +33,8 @@ from ojarvis.chat.service import ChatService
 from ojarvis.conversations.store import ConversationStore
 from ojarvis.core.errors import EngineError
 from ojarvis.core.logs import get_logger
-from ojarvis.events.bus import EventBus
+from ojarvis.events.bus import Event, EventBus
+from ojarvis.media.images import ImageShelf, portal_hint
 from ojarvis.notifications import Notice, Notifier
 from ojarvis.telegram.commandes import NAMES, TelegramCommands, command_name
 from ojarvis.voice.stt import SttError
@@ -75,6 +76,7 @@ class TelegramService:
         executor: PlanExecutor,
         notifier: Notifier,
         bus: EventBus,
+        images: ImageShelf,
         conversations: ConversationStore | None = None,
         transcriber: GroqTranscriber | None = None,
         api: str = API,
@@ -82,6 +84,7 @@ class TelegramService:
         self._http = http
         self._secret = secret
         self._chat = chat
+        self._images = images
         #: Sans injection explicite, on retrouve le store du service de chat.
         self._commands = TelegramCommands(
             conversations or getattr(chat, "_conversations", None), self._call, self._send
@@ -93,6 +96,9 @@ class TelegramService:
         self._transcriber = transcriber
         self._api = api
         self._offset = 0
+        # Branché dès la construction : les tests parlent au bot sans passer par start().
+        bus.subscribe("image.ready", self._deliver_image)
+        bus.subscribe("plan.finished", self._report_screen_failure)
         self._task: asyncio.Task[None] | None = None
         self._conversation: tuple[str, float] | None = None
         self.status = TelegramStatus()
@@ -203,7 +209,12 @@ class TelegramService:
             return
         self.status.handled += 1
         await self._bus.publish("telegram.message", {"kind": kind, "text": text[:500]})
-        await self._reply(chat_id, text)
+        # Le portail peut attendre un clic sur le PC : on le dit avant, pas après 30 s.
+        hint = portal_hint.set(self._hint)
+        try:
+            await self._reply(chat_id, text)
+        finally:
+            portal_hint.reset(hint)
 
     async def _transcribe(self, voice: dict[str, Any], chat_id: int) -> str:
         if self._transcriber is None or not self._transcriber.available:
@@ -313,7 +324,12 @@ class TelegramService:
                 if resumed is not None:
                     self._conversation = (resumed, time.monotonic())
             elif decision == "ok":
-                await self._executor.approve(plan_id, channel="telegram")
+                # Copié dans la tâche du plan : la capture peut prévenir avant d'attendre.
+                hint = portal_hint.set(self._hint)
+                try:
+                    await self._executor.approve(plan_id, channel="telegram")
+                finally:
+                    portal_hint.reset(hint)
                 answer = "Validé : Jarvis s'y met."
             elif decision == "non":
                 await self._executor.refuse(plan_id, channel="telegram")
@@ -337,11 +353,74 @@ class TelegramService:
 
     # ------------------------------------------------------------------ envoi
 
+    async def _hint(self, text: str) -> None:
+        """Un mot sur le téléphone pendant que GNOME attend sur l'écran du PC."""
+        await self._send(self._allowed(), text)
+
+    async def _deliver_image(self, event: Event) -> None:
+        """La capture validée part en photo, puis elle est effacée."""
+        if event.payload.get("channel") != "telegram":
+            return
+        chat_id = self._allowed()
+        raw_ids = event.payload.get("ids")
+        if chat_id is None or not isinstance(raw_ids, list):
+            return
+        for image_id in raw_ids:
+            if not isinstance(image_id, str):
+                continue
+            held = self._images.get(image_id)
+            if held is None:
+                continue
+            try:
+                await self._send_photo(chat_id, held.data, held.caption)
+            except ConnectionError:
+                log.warning("telegram_photo_failed")
+                await self._send(
+                    chat_id,
+                    "La capture a été prise, mais la photo n'est pas partie. Elle a été effacée.",
+                )
+            finally:
+                self._images.release(image_id)
+
+    async def _report_screen_failure(self, event: Event) -> None:
+        """Un refus de GNOME dit où redonner l'accord, au lieu d'un silence."""
+        if event.payload.get("status") != "failed":
+            return
+        plan_id = event.payload.get("id")
+        if not isinstance(plan_id, str):
+            return
+        try:
+            plan = await self._plans.get(plan_id)
+        except EngineError:
+            return
+        # Le canal du plan : une conversation de l'app peut reprendre sur Telegram.
+        if plan.channel != "telegram":
+            return
+        for step in plan.steps:
+            if step.tool == "montrer_ecran" and step.status == "failed" and step.error:
+                await self._send(self._allowed(), step.error)
+                return
+
     async def _send(self, chat_id: int | None, text: str) -> None:
         if chat_id is None:
             return
         for chunk in _chunks(text):
             await self._call("sendMessage", chat_id=chat_id, text=chunk)
+
+    async def _send_photo(self, chat_id: int, photo: bytes, caption: str) -> None:
+        """Photo Telegram : l'image quitte la machine. Le jeton n'est pas journalisé."""
+        try:
+            response = await self._http.post(
+                self._url("sendPhoto"),
+                data={"chat_id": str(chat_id), "caption": caption[:1024]},
+                files={"photo": ("capture.jpg", photo, "image/jpeg")},
+                timeout=30,
+            )
+        except httpx.HTTPError:
+            raise ConnectionError("Telegram injoignable (HTTPError)") from None
+        body = response.json() if response.content else {}
+        if response.status_code != 200 or not body.get("ok"):
+            raise ConnectionError(f"Telegram a refusé sendPhoto (HTTP {response.status_code})")
 
     async def _send_notice(self, notice: Notice) -> None:
         """Rappels et résultats d'automatisations : aussi sur le téléphone."""

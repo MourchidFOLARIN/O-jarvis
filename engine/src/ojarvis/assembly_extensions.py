@@ -109,6 +109,7 @@ async def _assemble_remote(  # noqa: PLR0917 - un assemblage, pas une logique
         executor=acts.executor,
         notifier=acts.notifier,
         bus=bus,
+        images=acts.images,
         conversations=conversations,
         transcriber=GroqTranscriber(lambda: secrets.get("GROQ_API_KEY"), http),
     )

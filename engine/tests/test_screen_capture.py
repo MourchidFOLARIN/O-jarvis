@@ -16,16 +16,43 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from jeepney import HeaderFields
+from jeepney.wrappers import DBusErrorResponse, new_error
 from PIL import Image
 
 from ojarvis.core.errors import UnavailableError
 from ojarvis.desktop import screen
-from ojarvis.desktop.screen import capture, shrink
+from ojarvis.desktop.screen import (
+    PORTAL_APP_ID,
+    capture,
+    for_display,
+    portal_refusal,
+    portal_reset,
+    shrink,
+)
 from ojarvis.llm.errors import RateLimitedError
 from ojarvis.llm.providers.fake import FakeProvider, FakeReply
 from ojarvis.llm.types import LLMRequest
 from ojarvis.services import Services
 from ojarvis.tools.screen import LookAtScreen
+
+
+def test_a_shown_capture_can_hide_a_zone_and_crop() -> None:
+    image = Image.new("RGB", (100, 80), (220, 30, 30))
+    raw = io.BytesIO()
+    image.save(raw, "PNG")
+    png = raw.getvalue()
+    hidden = for_display(png, masks=((0.0, 0.0, 1.0, 1.0),))
+    with Image.open(io.BytesIO(hidden)) as out:
+        assert out.format == "JPEG"
+        black = out.getpixel((50, 40))
+        assert isinstance(black, tuple)
+        assert sum(black) < 30
+    cropped = for_display(png, crop=(0.0, 0.0, 0.5, 1.0))
+    with Image.open(io.BytesIO(cropped)) as out:
+        assert out.size == (50, 80)
+        red = out.getpixel((2, 2))
+        assert isinstance(red, tuple)
+        assert red[0] > 180
 
 
 def test_shrink_keeps_proportions_and_makes_a_jpeg() -> None:
@@ -70,8 +97,17 @@ class FakeBus:
 
     unique_name = ":1.42"
 
-    def __init__(self, code: int, uri: str) -> None:
-        self.code, self.uri = code, uri
+    def __init__(
+        self,
+        code: int,
+        uri: str,
+        *,
+        times_out: bool = False,
+        store: dict[str, list[str]] | Exception | None = None,
+    ) -> None:
+        self.code, self.uri, self.times_out = code, uri, times_out
+        #: Le magasin de permissions du portail (Lookup) ; None : aucune entrée.
+        self.store = store
         self.sent: list[Any] = []
 
     def __enter__(self) -> FakeBus:
@@ -80,9 +116,16 @@ class FakeBus:
     def __exit__(self, *_: object) -> None:
         return None
 
-    def send_and_get_reply(self, message: Any, timeout: float | None = None) -> None:
+    def send_and_get_reply(self, message: Any, timeout: float | None = None) -> Any:
         del timeout
         self.sent.append(message)
+        if message.header.fields.get(HeaderFields.member) != "Lookup":
+            return None
+        if self.store is None:
+            raise DBusErrorResponse(new_error(message, "org.freedesktop.portal.Error.NotFound"))
+        if isinstance(self.store, Exception):
+            raise self.store
+        return SimpleNamespace(body=(self.store, ("y", 0)))
 
     def filter(self, rule: Any) -> Any:
         self.rule = rule
@@ -90,6 +133,8 @@ class FakeBus:
 
     def recv_until_filtered(self, responses: Any, timeout: float) -> Any:
         del responses, timeout
+        if self.times_out:
+            raise TimeoutError
         return SimpleNamespace(body=(self.code, {"uri": ("s", self.uri)}))
 
 
@@ -112,13 +157,68 @@ def test_the_portal_capture_is_read_then_deleted(
     assert f"path='{path}'" in bus.rule.serialise()
 
 
-def test_a_refused_portal_capture_is_a_clear_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    bus = FakeBus(1, "")
+def test_the_reset_command_is_a_method_call_with_its_three_arguments() -> None:
+    command = portal_reset(PORTAL_APP_ID)
+    # Sans --print-reply, dbus-send émet un signal : le magasin ne l'écoute pas.
+    assert "--print-reply" in command
+    assert command.split()[-4:] == [
+        "org.freedesktop.impl.portal.PermissionStore.DeletePermission",
+        "string:screenshot",
+        "string:screenshot",
+        f"string:{PORTAL_APP_ID}",
+    ]
+
+
+def _refused(monkeypatch: pytest.MonkeyPatch, bus: FakeBus) -> str:
     monkeypatch.setattr("jeepney.io.blocking.open_dbus_connection", lambda **_: bus)
-    # Le refus vient de GNOME, pas d'un réglage de Jarvis : le message le dit, et où le changer.
     with pytest.raises(UnavailableError, match="refusée par le bureau") as refused:
         screen._capture_portal()
-    assert "pas par Jarvis" in refused.value.message
+    message = refused.value.message
+    assert "pas par Jarvis" in message
+    assert len(message) <= 500  # tient dans l'erreur d'une étape, sans être coupé
+    return message
+
+
+def test_a_refused_portal_capture_is_a_clear_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    bus = FakeBus(2, "", store={PORTAL_APP_ID: ["no"], "": ["yes"]})
+    # Le refus vient de GNOME, pas d'un réglage de Jarvis qui n'existe pas (hors Flatpak).
+    message = _refused(monkeypatch, bus)
+    assert "ne liste pas" in message
+    assert message.endswith(portal_reset(PORTAL_APP_ID))
+    assert portal_refusal(timed_out=False, refused=PORTAL_APP_ID) == message
+    lookup = bus.sent[-1]
+    assert lookup.header.fields[HeaderFields.member] == "Lookup"
+    assert lookup.body == ("screenshot", "screenshot")
+
+
+def test_a_refusal_after_a_terminal_launch_resets_the_empty_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Lancé depuis un terminal, Jarvis n'a pas d'identifiant : le portail retient « ».
+    bus = FakeBus(2, "", store={"": ["no"], PORTAL_APP_ID: ["yes"]})
+    assert _refused(monkeypatch, bus).endswith(portal_reset(""))
+
+
+def test_a_refusal_with_nothing_kept_gives_no_command(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Le refus d'une autre application n'est pas le nôtre : on n'y touche pas.
+    for store in ({"org.autre.Capture": ["no"]}, None):
+        message = _refused(monkeypatch, FakeBus(1, "", store=store))
+        assert "DeletePermission" not in message
+        assert "reposera la question" in message
+    # Magasin illisible : la meilleure supposition, l'app installée.
+    message = _refused(monkeypatch, FakeBus(2, "", store=ConnectionError("bus fermé")))
+    assert message.endswith(portal_reset(PORTAL_APP_ID))
+
+
+def test_a_portal_that_nobody_answers_says_where_to_look(monkeypatch: pytest.MonkeyPatch) -> None:
+    bus = FakeBus(0, "", times_out=True)
+    monkeypatch.setattr("jeepney.io.blocking.open_dbus_connection", lambda **_: bus)
+    with pytest.raises(UnavailableError, match="personne n'a répondu") as refused:
+        screen._capture_portal()
+    assert "écran du PC" in refused.value.message
+    # Une question restée sans réponse n'est pas retenue : rien à effacer.
+    assert "DeletePermission" not in refused.value.message
+    assert len(refused.value.message) <= 500
 
 
 async def test_capture_follows_the_session(monkeypatch: pytest.MonkeyPatch) -> None:

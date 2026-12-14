@@ -27,8 +27,17 @@ export interface StoredMessage {
   cost_usd: number | null;
   latency_ms: number | null;
   trace_id: string | null;
-  /** Outils utilisés et plans proposés pendant ce tour. */
-  meta?: { tools?: ToolActivity[]; plans?: string[] };
+  /** Outils utilisés, plans proposés et images jointes pendant ce tour. */
+  meta?: { tools?: ToolActivity[]; plans?: string[]; images?: ShownImage[] };
+}
+
+/** Image jointe à une réponse. `kind` : « ecran » aujourd'hui, d'autres plus tard. */
+export interface ShownImage {
+  id: string;
+  kind: string;
+  mime?: string;
+  /** Avertissement affiché avec l'image (une capture peut montrer des secrets). */
+  warning?: string;
 }
 
 export interface ConversationDetail extends Conversation {
@@ -105,6 +114,8 @@ export type ChatStreamEvent =
     }
   | { type: "route"; provider: string; model: string; fallback_from: string | null }
   | { type: "delta"; text: string }
+  /** Image jointe à la réponse : les octets se lisent sur le moteur, le temps de l'affichage. */
+  | ({ type: "image" } & ShownImage)
   /** Le modèle commence un appel d'outil (ses arguments, parfois un fichier entier, suivent). */
   | { type: "writing"; tool: string }
   | ({ type: "tool" } & ToolActivity)

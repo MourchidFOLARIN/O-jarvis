@@ -33,6 +33,7 @@ from ojarvis.chat.turns import (
     _Round,
     _sentences,
     _Turn,
+    relay_after_failures,
 )
 from ojarvis.chrome.page import BrowserPage
 from ojarvis.context.engine import ContextEngine
@@ -57,6 +58,7 @@ from ojarvis.llm.types import (
     ToolCallStarted,
     Usage,
 )
+from ojarvis.media.images import delivered
 from ojarvis.memory.graph import GraphStore
 from ojarvis.memory.store import MemoryStore
 from ojarvis.security.redaction import REDACTOR
@@ -211,13 +213,17 @@ class ChatService(ChatLearning):
                 # Meta : environ 2 s de plus à l'essai, pour un raisonnement six fois plus long).
                 task: TaskType = TASKS_BY_CHANNEL.get(channel, "chat")
                 try:
-                    async for event in self._reply(
-                        task,
-                        request,
-                        turn,
-                        conversation_id=conversation.id,
-                        user_text=request_text,
-                        shell_folder=shell_folder,
+                    # Sur Telegram, montrer l'écran fait sortir l'image : niveau 2.
+                    async for event in delivered(
+                        channel,
+                        self._reply(
+                            task,
+                            request,
+                            turn,
+                            conversation_id=conversation.id,
+                            user_text=request_text,
+                            shell_folder=shell_folder,
+                        ),
                     ):
                         yield event
                 except LLMError as error:
@@ -355,21 +361,7 @@ class ChatService(ChatLearning):
         """Profil « Tout Meta » : après N échecs de la même commande (un test toujours rouge),
         ce tour passe au modèle de relais. Une réussite remet le compte de la commande à zéro."""
         failures = self._failures.setdefault(conversation_id, Counter())
-        for report in reports:
-            for command, failed in report.commands:
-                if failed:
-                    failures[command] += 1
-                else:
-                    failures.pop(command, None)
-        policy = self._relay_policy()
-        if policy is None or not failures:
-            return None
-        route, after = policy
-        command, count = failures.most_common(1)[0]
-        if count < after:
-            return None
-        shown = command if len(command) <= 60 else command[:57] + "…"
-        return Relay(route, f"{count} échecs de « {shown} » : relais vers {route.model}")
+        return relay_after_failures(failures, reports, self._relay_policy())
 
     async def _stream_round(
         self, task: TaskType, request: LLMRequest, turn: _Turn, step: _Round
@@ -445,6 +437,9 @@ class ChatService(ChatLearning):
             )
             span.set(status=outcome.event.get("status"), error=outcome.event.get("error"))
         yield ChatEvent("tool", outcome.event)
+        for image in outcome.images:
+            turn.agent.images.append(image.shown())
+            yield ChatEvent("image", image.shown())
         if outcome.plan is not None:
             # Le résumé de l'agent porte les diffs et l'avis du relecteur, s'il y en a.
             summary = outcome.event.get("plan") or plan_summary(outcome.plan)

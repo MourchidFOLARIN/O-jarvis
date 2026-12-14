@@ -122,7 +122,7 @@ flowchart LR
 ```
 
 - **Applications** (`desktop/apps.py`) : index du menu (fichiers `.desktop`, noms traduits), ouverture par `gtk-launch`, fermeture par SIGTERM de tes seuls processus.
-- **Écran** (`desktop/screen.py`) : portail `xdg-desktop-portal` sous Wayland, `mss` sous X11 ; image réduite en JPEG, jamais gardée.
+- **Écran** (`desktop/screen.py`) : portail `xdg-desktop-portal` sous Wayland, `mss` sous X11 ; image réduite en JPEG. `regarder_ecran` ne garde qu'une description. `montrer_ecran` joint l'image à la réponse (étagère en mémoire, effacée après l'envoi) : dans l'app elle s'affiche, sur Telegram elle part en photo après une validation de niveau 2. Proposé seulement là où une image s'affiche (app, Telegram). Un plan garde le canal où il a été proposé : une conversation de l'app reprise sur Telegram y reçoit la photo.
 - **Outils** (`tools/desktop.py`) : marqués « contrôle du PC » ; la porte les refuse tant que le réglage est éteint.
 
 ## Jarvis s'étend
@@ -170,6 +170,7 @@ flowchart LR
 | Un serveur MCP tiers | Conteneur sans privilèges, version épinglée, niveaux tirés de ses annotations |
 | Jarvis touche au PC sans ton accord | Contrôle du PC désactivé par défaut ; outils refusés par la porte ; changement journalisé |
 | Ton écran part en ligne | Lecture locale par défaut ; « en ligne » est un choix explicite |
+| Une capture part sur Telegram | Niveau 2, validée avant l'envoi (aussi depuis le téléphone) ; effacée juste après |
 | Un texte à l'écran donne des ordres | Description encadrée comme donnée ; toute action passe par un plan signalé |
 | Fermer la session ou Jarvis par erreur | Processus protégés ; tes processus seulement ; programme partagé annoncé à la validation |
 | Du code écrit par un modèle (skill) | Jamais dans le moteur : bac à sable sans réseau ni fichiers ; tests réussis et double confirmation avant l'activation |

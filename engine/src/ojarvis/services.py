@@ -57,6 +57,7 @@ from ojarvis.llm.providers.base import Provider
 from ojarvis.llm.providers.fake import FakeProvider, e2e_script
 from ojarvis.llm.providers.registry import OllamaProvider, build_providers, discover_openrouter_free
 from ojarvis.llm.router import ModelRouter
+from ojarvis.media.images import ImageShelf
 from ojarvis.memory.embeddings import GEMMA_FOLDER, Embedder, GemmaEmbedder, HashEmbedder
 from ojarvis.memory.graph import GraphStore
 from ojarvis.memory.store import MemoryStore
@@ -120,6 +121,7 @@ class Services:
     voice: VoiceService
     journal: AuditJournal
     tools: ToolRegistry
+    images: ImageShelf
     gate: PermissionGate
     plans: PlanStore
     executor: PlanExecutor
@@ -277,6 +279,7 @@ class Services:
             voice=voice,
             journal=acts.journal,
             tools=acts.tools,
+            images=acts.images,
             gate=acts.gate,
             plans=acts.plans,
             executor=acts.executor,

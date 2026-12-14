@@ -44,6 +44,7 @@ from ojarvis.llm.policy import Route
 from ojarvis.llm.providers.base import Provider
 from ojarvis.llm.providers.registry import OllamaProvider
 from ojarvis.llm.router import ModelRouter
+from ojarvis.media.images import ImageShelf
 from ojarvis.memory.embeddings import Embedder
 from ojarvis.memory.graph import GraphStore
 from ojarvis.memory.store import MemoryStore
@@ -153,6 +154,7 @@ class _Actions:
     scheduler: AutomationScheduler
     integrations: IntegrationManager
     tools: ToolRegistry
+    images: ImageShelf
     skills: SkillService
     gate: PermissionGate
     plans: PlanStore
@@ -210,12 +212,13 @@ async def _assemble_actions(  # noqa: PLR0917 - un assemblage, pas une logique
         current = prefs()
         return "en_ligne" if current.model_profile == "meta" else current.screen_vision
 
+    images = ImageShelf()
     tools = build_registry(
         browser.session,
         [
             *automation_tools(automations, scheduler),
             *integration_tools(integrations),
-            *desktop_tools(router, screen_vision),
+            *desktop_tools(router, screen_vision, images=images),
         ],
     )
     # Jarvis s'étend : les skills actifs apportent leurs outils, testés en bac à sable.
@@ -284,6 +287,7 @@ async def _assemble_actions(  # noqa: PLR0917 - un assemblage, pas une logique
         scheduler=scheduler,
         integrations=integrations,
         tools=tools,
+        images=images,
         skills=skills,
         gate=gate,
         plans=plans,

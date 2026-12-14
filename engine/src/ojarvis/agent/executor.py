@@ -22,7 +22,9 @@ from ojarvis.events.bus import EventBus
 from ojarvis.llm.errors import LLMError
 from ojarvis.llm.router import ModelRouter
 from ojarvis.llm.types import LLMRequest, Message
+from ojarvis.media.images import delivering_to, delivery_channel
 from ojarvis.permissions.gate import Approval, PermissionGate
+from ojarvis.tools.base import ToolOutput
 from ojarvis.tools.guards import DATA_RULE, as_data
 
 log = get_logger(__name__)
@@ -156,12 +158,45 @@ class PlanExecutor:
         await self._publish(plan_id, status="refused")
         return await self._plans.get(plan_id)
 
+    @staticmethod
+    def _message_meta(plan_id: str, shown: list[dict[str, str]]) -> dict[str, Any]:
+        """Telegram efface l'image tout de suite : l'historique ne garde pas un identifiant mort."""
+        meta: dict[str, Any] = {"plan": plan_id}
+        if shown and delivery_channel.get() != "telegram":
+            meta["images"] = shown
+        return meta
+
+    async def _publish_images(self, output: ToolOutput, plan: PlanRecord) -> list[dict[str, str]]:
+        """Annonce les images jointes. Les octets restent sur l'étagère jusqu'à l'envoi."""
+        if not output.images:
+            return []
+        shown = [image.shown() for image in output.images]
+        await self._bus.publish(
+            "image.ready",
+            {
+                "ids": [image.id for image in output.images],
+                "channel": delivery_channel.get(),
+                "conversation_id": plan.conversation_id,
+                "plan_id": plan.id,
+            },
+            persist=False,
+        )
+        return shown
+
     async def run(self, plan_id: str, *, double_confirmed: bool = False) -> None:
         plan = await self._plans.get(plan_id)
+        # Le canal où le plan a été proposé, et validé tel quel : pas celui où la conversation
+        # est née (elle peut reprendre sur Telegram, ou dans l'app).
+        with delivering_to(plan.channel):
+            await self._run(plan, double_confirmed=double_confirmed)
+
+    async def _run(self, plan: PlanRecord, *, double_confirmed: bool) -> None:
+        plan_id = plan.id
         await self._plans.set_status(plan_id, "running")
         await self._publish(plan_id, status="running")
         results: dict[int, str] = {}
         sections: list[str] = []
+        shown: list[dict[str, str]] = []
         failed = False
         stopped = False
         for step in plan.steps:
@@ -188,6 +223,7 @@ class PlanExecutor:
                 sections.append(f"Étape {step.position}, échec ({step.description}) : {message}")
                 continue
             results[step.position] = output.text
+            shown.extend(await self._publish_images(output, plan))
             await self._plans.set_step(plan_id, step.position, status="done", result=output.text)
             await self._publish(plan_id, step=step.position, step_status="done")
             body = as_data(output.text, origin=output.source) if output.external else output.text
@@ -207,7 +243,10 @@ class PlanExecutor:
         if plan.conversation_id:
             try:
                 await self._conversations.add_message(
-                    plan.conversation_id, "assistant", synthesis, meta={"plan": plan_id}
+                    plan.conversation_id,
+                    "assistant",
+                    synthesis,
+                    meta=self._message_meta(plan_id, shown),
                 )
             except Exception:
                 log.exception("plan_synthesis_not_saved", plan=plan_id)

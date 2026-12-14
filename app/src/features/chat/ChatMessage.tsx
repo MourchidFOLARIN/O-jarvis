@@ -4,6 +4,7 @@ import {
   Check,
   ChevronDown,
   ClipboardList,
+  Download,
   LoaderCircle,
   Sparkles,
   XCircle,
@@ -12,12 +13,14 @@ import { memo, useId, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
+import { Button } from "../../components/Button";
 import { ExternalLink } from "../../components/RichText";
-import type { ToolActivity } from "../../lib/engine/types";
+import type { ShownImage, ToolActivity } from "../../lib/engine/types";
 import { formatDuration } from "../../lib/format";
 import actions from "../actions/Actions.module.css";
 import { PlanCard } from "../actions/PlanCard";
 import styles from "./Chat.module.css";
+import { fileNameFor, labelFor, saveShownImage, useShownImage } from "./shownImage";
 import type { ChatItem } from "./useChat";
 
 const KIND_LABEL: Record<string, string> = {
@@ -104,6 +107,49 @@ function ToolActivityList({ tools }: { tools: ToolActivity[] }) {
   );
 }
 
+/** Une image jointe (capture, et plus tard un graphique ou une page), avec de quoi l'enregistrer. */
+function AttachedPicture({ image }: { image: ShownImage }) {
+  const { url, missing, failed, retry } = useShownImage(image.id);
+  const label = labelFor(image.kind);
+  if (missing) return <p className={styles.note}>Cette capture a été effacée.</p>;
+  if (failed) {
+    return (
+      <p className={styles.note} role="alert">
+        {label} : lecture impossible pour l'instant.{" "}
+        <Button size="sm" variant="secondary" onClick={retry}>
+          Réessayer
+        </Button>
+      </p>
+    );
+  }
+  if (!url) {
+    return (
+      <p className={styles.waiting} role="status">
+        {label} en chargement…
+      </p>
+    );
+  }
+  return (
+    <figure className={styles.shot}>
+      <img className={styles.shotImage} src={url} alt={label} />
+      {image.warning ? (
+        <figcaption className={styles.shotCaption}>{image.warning}</figcaption>
+      ) : null}
+      <Button
+        size="sm"
+        variant="secondary"
+        icon={<Download />}
+        aria-label={`Enregistrer : ${label}`}
+        onClick={() => {
+          saveShownImage(url, fileNameFor(image));
+        }}
+      >
+        Enregistrer
+      </Button>
+    </figure>
+  );
+}
+
 /** Il propose, tu choisis : refaire la réponse avec un modèle plus fort (jamais tout seul). */
 function StrongerOffer({
   item,
@@ -157,6 +203,9 @@ export const ChatMessage = memo(function ChatMessage({
     <li className={styles.assistant} aria-busy={streaming}>
       <span className="visually-hidden">Jarvis :</span>
       <ToolActivityList tools={item.tools} />
+      {item.images.map((image) => (
+        <AttachedPicture key={image.id} image={image} />
+      ))}
       {item.content ? (
         <div className={styles.markdown}>
           <Markdown remarkPlugins={[remarkGfm]} components={{ a: ExternalLink }}>

@@ -7,6 +7,7 @@ import { readEvents } from "../../lib/engine/sse";
 import { useEngineClient } from "../../lib/engine/store";
 import type {
   ContextItemSummary,
+  ShownImage,
   StoredMessage,
   StrongerModel,
   ToolActivity,
@@ -36,6 +37,8 @@ export interface ChatItem {
   tools: ToolActivity[];
   /** Plans proposés pendant le tour : ils attendent ta décision. */
   plans: string[];
+  /** Images jointes (capture d'écran, et plus tard d'autres). */
+  images: ShownImage[];
   /** Une tâche lourde : refaire avec ce modèle plus fort, si tu le veux. */
   stronger: StrongerModel | null;
 }
@@ -65,6 +68,7 @@ function fromStored(message: StoredMessage): ChatItem {
     error: message.status === "error" ? "La réponse n'a pas pu aboutir." : null,
     tools: message.meta?.tools ?? [],
     plans: message.meta?.plans ?? [],
+    images: message.meta?.images ?? [],
     stronger: null,
   };
 }
@@ -79,7 +83,12 @@ export function withLive(stored: ChatItem[], live: ChatItem[]): ChatItem[] {
   const merged = stored.map((m) => {
     const turn = direct.get(m.id);
     return turn
-      ? { ...m, context: turn.context ?? m.context, stronger: turn.stronger ?? m.stronger }
+      ? {
+          ...m,
+          context: turn.context ?? m.context,
+          stronger: turn.stronger ?? m.stronger,
+          images: turn.images.length > 0 ? turn.images : m.images,
+        }
       : m;
   });
   const known = new Set(stored.map((m) => m.id));
@@ -141,6 +150,7 @@ export function useChat(conversationId: string | null, onConversation: (id: stri
           error: null,
           tools: [],
           plans: [],
+          images: [],
           stronger: null,
         },
         {
@@ -154,6 +164,7 @@ export function useChat(conversationId: string | null, onConversation: (id: stri
           error: null,
           tools: [],
           plans: [],
+          images: [],
           stronger: null,
         },
       ]);
@@ -163,6 +174,7 @@ export function useChat(conversationId: string | null, onConversation: (id: stri
       let content = "";
       let fallbackFrom: string | null = null;
       let tools: ToolActivity[] = [];
+      let images: ShownImage[] = [];
       const plans: string[] = [];
       try {
         const response = await client.stream(
@@ -204,6 +216,18 @@ export function useChat(conversationId: string | null, onConversation: (id: stri
             case "plan":
               if (!plans.includes(event.id)) plans.push(event.id);
               patchLive(replyKey, { plans: [...plans] });
+              break;
+            case "image":
+              images = [
+                ...images,
+                {
+                  id: event.id,
+                  kind: event.kind,
+                  mime: event.mime,
+                  warning: event.warning,
+                },
+              ];
+              patchLive(replyKey, { images });
               break;
             case "delta":
               content += event.text;

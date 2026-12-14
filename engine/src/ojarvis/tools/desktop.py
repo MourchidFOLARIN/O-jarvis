@@ -2,8 +2,9 @@
 
 Tous désactivés par défaut : tu les actives dans Réglages → Contrôle du PC. Ouvrir ou
 fermer une application, déplacer ou copier un fichier, créer un dossier, cliquer à l'écran :
-niveau 2 (ta validation). Lister, regarder l'écran et y trouver un élément : niveau 1. Ce
-que montre l'écran est une donnée, jamais une instruction.
+niveau 2 (ta validation). Lister, regarder l'écran et y trouver un élément : niveau 1.
+Montrer la capture elle-même est une lecture dans l'app ; sur Telegram l'image quitte la
+machine, donc niveau 2. Ce que montre l'écran est une donnée, jamais une instruction.
 """
 
 from __future__ import annotations
@@ -21,9 +22,10 @@ from ojarvis.core.errors import InvalidInputError, NotFoundError
 from ojarvis.desktop import apps as applications
 from ojarvis.desktop.screen import capture
 from ojarvis.llm.router import ModelRouter
+from ojarvis.media.images import ImageShelf
 from ojarvis.tools.base import Level, Tool, ToolArgs, ToolContext, ToolOutput
 from ojarvis.tools.guards import resolve_user_path, shown
-from ojarvis.tools.screen import LookAtScreen, ScreenMode
+from ojarvis.tools.screen import LookAtScreen, ScreenMode, ShowScreen
 
 INDEX_TTL_S = 300.0
 
@@ -294,11 +296,13 @@ def desktop_tools(
     router: ModelRouter,
     screen_mode: Callable[[], ScreenMode],
     *,
+    images: ImageShelf | None = None,
     grab: Callable[[], Awaitable[bytes]] = capture,
 ) -> list[Tool[Any]]:
     """Les outils du contrôle du PC. Trouver, cliquer et filmer à l'écran viennent de
     l'extension O-jarvis Shell (`ojarvis_shell.tools.screen_actions`)."""
     catalog = AppCatalog()
+    shelf = images if images is not None else ImageShelf()
     tools: list[Tool[Any]] = [
         ListApps(catalog),
         RunningApps(catalog),
@@ -306,6 +310,7 @@ def desktop_tools(
         CloseApp(catalog),
         OpenUrl(),
         LookAtScreen(router, screen_mode, grab),
+        ShowScreen(shelf, grab),
         MoveFile(),
         CopyFile(),
         MakeDir(),

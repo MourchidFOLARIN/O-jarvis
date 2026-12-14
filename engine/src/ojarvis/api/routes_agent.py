@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
@@ -214,6 +215,34 @@ async def browser_state(services: ServicesDep) -> BrowserOut:
         ],
         login_domain=access.login_domain,
     )
+
+
+_IMAGE_ID = re.compile(r"^[0-9a-f]{32}$")
+
+
+@router.get("/images/{image_id}")
+async def shown_image(image_id: str, services: ServicesDep) -> Response:
+    """Une image jointe à une réponse, le temps de l'affichage. Pas de cache : elle part."""
+    if _IMAGE_ID.fullmatch(image_id) is None:
+        raise NotFoundError("Image introuvable.")
+    held = services.images.get(image_id)
+    if held is None:
+        raise NotFoundError(
+            "Cette image n'est plus là : elle n'est gardée que le temps de l'envoi."
+        )
+    return Response(
+        content=held.data,
+        media_type=held.mime,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.delete("/images/{image_id}", status_code=204)
+async def forget_image(image_id: str, services: ServicesDep) -> Response:
+    """L'app a la copie affichée : la copie du moteur s'efface."""
+    if _IMAGE_ID.fullmatch(image_id) is not None:
+        services.images.release(image_id)
+    return Response(status_code=204)
 
 
 @router.get("/browser/live")

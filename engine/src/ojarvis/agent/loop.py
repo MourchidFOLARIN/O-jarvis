@@ -53,6 +53,7 @@ from ojarvis.core.logs import get_logger
 from ojarvis.events.bus import EventBus
 from ojarvis.extension import Reviewer, talks_to_network
 from ojarvis.llm.types import ToolCall, ToolSpec
+from ojarvis.media.images import delivery_channel
 from ojarvis.permissions.gate import PermissionGate
 from ojarvis.security.redaction import REDACTOR
 from ojarvis.tools.base import LEVEL_LABELS, Level
@@ -191,6 +192,7 @@ class Agent:
             os_control=self._gate.os_control(),
             shell_mode=shell_mode,
             chrome=self._gate.chrome() and not away,
+            channel=delivery_channel.get(),
         )
         return [*specs, plan_tool_spec()]
 
@@ -387,7 +389,7 @@ class Agent:
             )
         content = as_data(output.text, origin=output.source) if output.external else output.text
         if output.follow_up is None:
-            return CallOutcome(content, event)
+            return CallOutcome(content, event, images=output.images)
         # L'outil propose sa suite (ex. activer un skill dont les tests ont réussi) : un plan,
         # au niveau de cette suite, qui attend ta décision.
         follow = output.follow_up
@@ -396,7 +398,9 @@ class Agent:
             etapes=[StepIn(outil=follow.tool, arguments=follow.arguments, pourquoi=follow.why)],
         )
         proposed = await self._propose(call, plan_in, turn, conversation_id, request)
-        return CallOutcome(f"{content}\n\n{proposed.content}", event, plan=proposed.plan)
+        return CallOutcome(
+            f"{content}\n\n{proposed.content}", event, plan=proposed.plan, images=output.images
+        )
 
     async def _propose(
         self,

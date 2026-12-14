@@ -10,15 +10,16 @@ import base64
 from collections.abc import Awaitable, Callable
 from typing import ClassVar, Literal
 
-from pydantic import Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from ojarvis.context.engine import PERSONA
 from ojarvis.core.errors import UpstreamError
-from ojarvis.desktop.screen import capture, shrink
+from ojarvis.desktop.screen import capture, for_display, session_type, shrink
 from ojarvis.llm.errors import LLMError
 from ojarvis.llm.router import Constraints, ModelRouter
-from ojarvis.llm.types import ImagePart, LLMRequest, LLMResult, Message
-from ojarvis.tools.base import Level, Tool, ToolArgs, ToolContext, ToolOutput
+from ojarvis.llm.types import ImagePart, LLMRequest, LLMResult, Message, ToolSpec
+from ojarvis.media.images import ImageShelf, delivery_channel, leaves_the_machine, portal_hint
+from ojarvis.tools.base import AttachedImage, Level, Tool, ToolArgs, ToolContext, ToolOutput
 
 SCREEN_RULES = (
     "Tu regardes une capture de l'écran de l'utilisateur. Décris précisément ce qui est "
@@ -83,6 +84,7 @@ class LookAtScreen(Tool[ScreenArgs]):
 
     async def run(self, args: ScreenArgs, ctx: ToolContext) -> ToolOutput:
         del ctx
+        await warn_remote_portal()
         mode = self._mode()
         raw = await self._grab()
         try:
@@ -103,4 +105,133 @@ class LookAtScreen(Tool[ScreenArgs]):
             {"modele": result.model, "mode": mode},
             external=True,
             source="ton écran",
+        )
+
+
+#: Dit tout de suite, avant d'attendre le portail : la demande est sur l'écran du PC.
+PORTAL_HINT = (
+    "Je capture l'écran. Si GNOME demande l'accord, c'est sur l'écran du PC : "
+    "accepte-le devant la machine. Depuis Telegram, je ne peux pas le faire à ta place."
+)
+
+#: Montré avec l'image. Le modèle le rappelle ; l'interface l'affiche même s'il l'oublie.
+SCREEN_WARNING = (
+    "Cette capture peut montrer des secrets (mot de passe, message, clé). "
+    "Tu peux demander de masquer une zone ou de recadrer."
+)
+
+#: Côté montré dans l'app : lisible, sans envoyer une capture géante.
+SHOW_MAX_SIDE = 1600
+
+
+async def warn_remote_portal() -> None:
+    """Depuis Telegram, sous Wayland : dire où GNOME demande l'accord, avant d'attendre."""
+    if delivery_channel.get() != "telegram" or session_type() != "wayland":
+        return
+    hint = portal_hint.get()
+    if hint is not None:
+        await hint(PORTAL_HINT)
+
+
+class Zone(BaseModel):
+    """Rectangle en fractions de la capture (0 à 1), origine en haut à gauche."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    x: float = Field(ge=0, le=1, description="Bord gauche, fraction de la largeur.")
+    y: float = Field(ge=0, le=1, description="Bord haut, fraction de la hauteur.")
+    largeur: float = Field(gt=0, le=1, description="Largeur, fraction de l'image.")
+    hauteur: float = Field(gt=0, le=1, description="Hauteur, fraction de l'image.")
+
+    def box(self) -> tuple[float, float, float, float]:
+        return (self.x, self.y, self.largeur, self.hauteur)
+
+
+class ShowScreenArgs(ToolArgs):
+    masquer: list[Zone] = Field(
+        default_factory=list,
+        max_length=4,
+        description="Zones à noircir avant de montrer l'écran (fractions, pas des pixels).",
+    )
+    recadrer: Zone | None = Field(
+        default=None,
+        description="Ne garder que cette zone de la capture (fractions de l'image entière).",
+    )
+
+
+class ShowScreen(Tool[ShowScreenArgs]):
+    name: ClassVar[str] = "montrer_ecran"
+    description: ClassVar[str] = (
+        "Montre la capture de l'écran (l'image elle-même, pas une description). "
+        "Dans l'app, elle s'affiche dans la conversation. Sur Telegram, elle quitte "
+        "la machine : l'envoi attend une validation. Une capture peut montrer des "
+        "secrets : préviens et propose de masquer une zone ou de recadrer."
+    )
+    Args: ClassVar[type[ToolArgs]] = ShowScreenArgs
+    #: Dans l'app c'est une lecture. Sur Telegram, `level_for` passe au niveau 2.
+    level: ClassVar[Level] = Level.LIRE
+    os_control: ClassVar[bool] = True
+    shows_image: ClassVar[bool] = True
+
+    def __init__(
+        self,
+        images: ImageShelf,
+        grab: Callable[[], Awaitable[bytes]] = capture,
+    ) -> None:
+        self._images = images
+        self._grab = grab
+
+    def level_for(self, args: ShowScreenArgs) -> Level:
+        del args
+        return Level.AGIR if leaves_the_machine() else Level.LIRE
+
+    def spec(self) -> ToolSpec:
+        schema = self.Args.model_json_schema()
+        schema.pop("title", None)
+        return ToolSpec(
+            self.name,
+            f"{self.description} (niveau 1 dans l'app ; niveau 2 sur Telegram, "
+            "car l'image quitte la machine)",
+            schema,
+        )
+
+    def describe(self, args: ShowScreenArgs) -> str:
+        details: list[str] = []
+        if args.masquer:
+            count = len(args.masquer)
+            details.append(f"{count} zone masquée" if count == 1 else f"{count} zones masquées")
+        if args.recadrer is not None:
+            details.append("recadrée")
+        extra = f" ({', '.join(details)})" if details else ""
+        if leaves_the_machine():
+            return (
+                f"Envoyer la capture de ton écran sur Telegram{extra}. "
+                "Elle quitte la machine et peut montrer des secrets."
+            )
+        return f"Montrer la capture de ton écran{extra}"
+
+    async def run(self, args: ShowScreenArgs, ctx: ToolContext) -> ToolOutput:
+        del ctx
+        await warn_remote_portal()
+        raw = await self._grab()
+        jpeg = await asyncio.to_thread(
+            for_display,
+            raw,
+            masks=tuple(zone.box() for zone in args.masquer),
+            crop=None if args.recadrer is None else args.recadrer.box(),
+            max_side=SHOW_MAX_SIDE,
+        )
+        held = self._images.hold(kind="ecran", data=jpeg, caption=SCREEN_WARNING)
+        text = (
+            "Capture jointe à la réponse : l'utilisateur la voit, ne la décris pas et "
+            "n'invente pas son contenu. Rappelle en une phrase qu'une capture peut montrer "
+            "des secrets, et propose de masquer une zone ou de recadrer."
+        )
+        if args.masquer or args.recadrer is not None:
+            text += " Le masque ou le recadrage demandé est appliqué."
+        return ToolOutput(
+            text,
+            images=(
+                AttachedImage(id=held.id, kind="ecran", mime=held.mime, warning=SCREEN_WARNING),
+            ),
         )

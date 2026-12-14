@@ -18,6 +18,20 @@ from ojarvis.notifications import Notice
 from ojarvis.services import Services
 from tests.fake_tools import install
 
+
+def _multipart_field(raw: bytes, name: str) -> str:
+    marker = f'name="{name}"'.encode()
+    index = raw.find(marker)
+    if index < 0:
+        return ""
+    start = raw.find(b"\r\n\r\n", index)
+    if start < 0:
+        return ""
+    start += 4
+    end = raw.find(b"\r\n", start)
+    return raw[start:end].decode(errors="replace")
+
+
 TOKEN = "7123456789:" + "A" * 35  # construit à l'exécution (pas de faux jeton dans le dépôt)
 ME = 4242
 STRANGER = 666
@@ -34,7 +48,16 @@ class FakeTelegram:
         if path.startswith(f"/file/bot{TOKEN}/"):
             return httpx.Response(200, content=b"OggS-faux-audio")
         method = path.rsplit("/", 1)[-1]
-        body = json.loads(request.content) if request.content else {}
+        content_type = request.headers.get("content-type", "")
+        if "multipart/form-data" in content_type:
+            raw = bytes(request.content)
+            body = {
+                "chat_id": _multipart_field(raw, "chat_id"),
+                "caption": _multipart_field(raw, "caption"),
+                "jpeg": b"\xff\xd8" in raw,
+            }
+        else:
+            body = json.loads(request.content) if request.content else {}
         self.calls.append((method, body))
         results: dict[str, Any] = {
             "getMe": {"username": "jarvis_test_bot"},
@@ -47,8 +70,10 @@ class FakeTelegram:
         return [body for method, body in self.calls if method == "sendMessage"]
 
 
-@pytest.fixture
-def telegram(client: TestClient, upstream: dict[str, Any], services: Services) -> FakeTelegram:
+@pytest.fixture(name="telegram")
+def telegram_fixture(
+    client: TestClient, upstream: dict[str, Any], services: Services
+) -> FakeTelegram:
     fake = FakeTelegram()
     upstream["api.telegram.org"] = fake
     upstream["api.groq.com"] = lambda r: httpx.Response(200, json={"text": "Quelle heure est-il ?"})
