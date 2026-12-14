@@ -8,9 +8,10 @@ montrée.
 
 from __future__ import annotations
 
+import contextlib
 import secrets
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass
 
@@ -33,6 +34,25 @@ MAX_HELD = 12
 
 def leaves_the_machine() -> bool:
     return delivery_channel.get() in LEAVES_THE_MACHINE
+
+
+@contextlib.contextmanager
+def delivering_to(channel: str) -> Iterator[None]:
+    """Le canal du tour (ou du plan) en cours, rétabli à la sortie."""
+    token = delivery_channel.set(channel)
+    try:
+        yield
+    finally:
+        # Un flux abandonné peut être fermé depuis un autre contexte : rien à rétablir.
+        with contextlib.suppress(ValueError):
+            delivery_channel.reset(token)
+
+
+async def delivered[T](channel: str, stream: AsyncIterator[T]) -> AsyncIterator[T]:
+    """Un flux (la réponse d'un tour) lu avec son canal posé."""
+    with delivering_to(channel):
+        async for item in stream:
+            yield item
 
 
 @dataclass(frozen=True, slots=True)

@@ -69,6 +69,10 @@ class AttachedImage:
     #: Avertissement montré avec l'image (secrets à l'écran, par exemple). Vide s'il n'y en a pas.
     warning: str = ""
 
+    def shown(self) -> dict[str, str]:
+        """Ce que l'interface et l'historique en gardent : pas les octets."""
+        return {"id": self.id, "kind": self.kind, "mime": self.mime, "warning": self.warning}
+
 
 @dataclass(frozen=True)
 class ToolOutput:

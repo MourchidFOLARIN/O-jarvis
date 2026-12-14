@@ -6,6 +6,7 @@ contexte, marques des plans revenus).
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -172,3 +173,24 @@ def _meta(turn: _Turn) -> dict[str, Any] | None:
     if turn.agent.images:
         meta["images"] = turn.agent.images
     return meta
+
+
+def relay_after_failures(
+    failures: Counter[str], reports: list[PlanReport], policy: tuple[Route, int] | None
+) -> Relay | None:
+    """Compte les échecs de chaque commande (une réussite remet la sienne à zéro) ; au-delà
+    du seuil du profil, ce tour passe au modèle de relais."""
+    for report in reports:
+        for command, failed in report.commands:
+            if failed:
+                failures[command] += 1
+            else:
+                failures.pop(command, None)
+    if policy is None or not failures:
+        return None
+    route, after = policy
+    command, count = failures.most_common(1)[0]
+    if count < after:
+        return None
+    shown = command if len(command) <= 60 else command[:57] + "…"
+    return Relay(route, f"{count} échecs de « {shown} » : relais vers {route.model}")

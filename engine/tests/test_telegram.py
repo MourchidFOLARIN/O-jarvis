@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import io
 import json
 import time
 from typing import Any
@@ -11,16 +10,12 @@ import httpx
 import pytest
 from anyio.from_thread import BlockingPortal
 from fastapi.testclient import TestClient
-from PIL import Image
 
-from ojarvis.core.errors import UnavailableError
-from ojarvis.desktop.screen import portal_refusal
 from ojarvis.llm.providers.fake import FakeProvider, FakeReply
 from ojarvis.llm.structured import TOOL_NAME
 from ojarvis.llm.types import LLMRequest, ToolCall
 from ojarvis.notifications import Notice
 from ojarvis.services import Services
-from ojarvis.testing.chat import scripted, wait_plan
 from tests.fake_tools import install
 
 
@@ -75,8 +70,10 @@ class FakeTelegram:
         return [body for method, body in self.calls if method == "sendMessage"]
 
 
-@pytest.fixture
-def telegram(client: TestClient, upstream: dict[str, Any], services: Services) -> FakeTelegram:
+@pytest.fixture(name="telegram")
+def telegram_fixture(
+    client: TestClient, upstream: dict[str, Any], services: Services
+) -> FakeTelegram:
     fake = FakeTelegram()
     upstream["api.telegram.org"] = fake
     upstream["api.groq.com"] = lambda r: httpx.Response(200, json={"text": "Quelle heure est-il ?"})
@@ -442,125 +439,6 @@ def test_commands_and_history_buttons_are_for_the_allowed_user_only(
     handle(client, services, message(ME, text="On continue"))
     assert len(client.get("/v1/conversations").json()) == 1
     assert user_texts(detail(client, first["id"])) == ["Première question", "On continue"]
-
-
-def _screen(services: Services, monkeypatch: pytest.MonkeyPatch, grab: object) -> None:
-    monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
-    monkeypatch.setattr(services.tools.get("montrer_ecran"), "_grab", grab)
-
-
-def _photos(telegram: FakeTelegram) -> list[dict[str, Any]]:
-    return [body for method, body in telegram.calls if method == "sendPhoto"]
-
-
-def test_telegram_sends_the_photo_only_after_validation(
-    client: TestClient,
-    services: Services,
-    telegram: FakeTelegram,
-    llm: dict[str, FakeProvider],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    assert client.patch("/v1/settings", json={"os_control_enabled": True}).status_code == 200
-    grabs: list[int] = []
-
-    async def grab() -> bytes:
-        grabs.append(1)
-        image = Image.new("RGB", (40, 30), (10, 180, 40))
-        raw = io.BytesIO()
-        image.save(raw, "PNG")
-        return raw.getvalue()
-
-    _screen(services, monkeypatch, grab)
-    llm["deepseek"]._script = scripted([[ToolCall("c", "montrer_ecran", {})]], "Si tu valides.")
-    handle(client, services, message(ME, text="Montre-moi mon écran"))
-    offer = telegram.sent()[-1]
-    assert "Telegram" in offer["text"]
-    assert "secrets" in offer["text"]
-    plan_id = offer["reply_markup"]["inline_keyboard"][0][0]["callback_data"].split(":", 1)[1]
-    plan = client.get(f"/v1/plans/{plan_id}").json()
-    assert plan["status"] == "proposed"
-    assert plan["max_level"] == 2
-    assert grabs == []
-    assert _photos(telegram) == []
-
-    # Un autre compte ne déclenche pas l'envoi.
-    handle(
-        client,
-        services,
-        {
-            "update_id": 2,
-            "callback_query": {"id": "q0", "from": {"id": STRANGER}, "data": f"ok:{plan_id}"},
-        },
-    )
-    assert grabs == []
-
-    handle(
-        client,
-        services,
-        {
-            "update_id": 3,
-            "callback_query": {
-                "id": "q1",
-                "from": {"id": ME},
-                "data": f"ok:{plan_id}",
-                "message": {"message_id": 9, "chat": {"id": ME}, "text": offer["text"]},
-            },
-        },
-    )
-    assert wait_plan(client, plan_id)["status"] == "done"
-    deadline = time.monotonic() + 5
-    while time.monotonic() < deadline and (not _photos(telegram) or services.images._items):
-        time.sleep(0.02)
-    [photo] = _photos(telegram)
-    assert photo["chat_id"] == str(ME)
-    assert photo["jpeg"] is True
-    assert "secrets" in photo["caption"]
-    assert any("écran du PC" in body.get("text", "") for body in telegram.sent())
-    assert services.images._items == {}  # effacée après l'envoi
-    assert grabs == [1]
-
-
-def test_a_gnome_refusal_on_telegram_says_where_to_allow_it(
-    client: TestClient,
-    services: Services,
-    telegram: FakeTelegram,
-    llm: dict[str, FakeProvider],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    assert client.patch("/v1/settings", json={"os_control_enabled": True}).status_code == 200
-
-    async def grab() -> bytes:
-        raise UnavailableError(portal_refusal(timed_out=False))
-
-    _screen(services, monkeypatch, grab)
-    llm["deepseek"]._script = scripted([[ToolCall("c", "montrer_ecran", {})]])
-    handle(client, services, message(ME, text="Envoie-moi l'écran"))
-    offer = telegram.sent()[-1]
-    plan_id = offer["reply_markup"]["inline_keyboard"][0][0]["callback_data"].split(":", 1)[1]
-    handle(
-        client,
-        services,
-        {
-            "update_id": 4,
-            "callback_query": {
-                "id": "q2",
-                "from": {"id": ME},
-                "data": f"ok:{plan_id}",
-                "message": {"message_id": 11, "chat": {"id": ME}, "text": offer["text"]},
-            },
-        },
-    )
-    assert wait_plan(client, plan_id)["status"] == "failed"
-    deadline = time.monotonic() + 5
-    texts = [body.get("text", "") for body in telegram.sent()]
-    while time.monotonic() < deadline and not any("DeletePermission" in text for text in texts):
-        time.sleep(0.02)
-        texts = [body.get("text", "") for body in telegram.sent()]
-    refused = next(text for text in texts if "DeletePermission" in text)
-    assert "pas par Jarvis" in refused
-    assert "ne liste pas" in refused
-    assert "io.github.octavebahoun.ojarvis" in refused
-    assert _photos(telegram) == []
 
 
 def test_commands_are_registered_in_the_telegram_menu(

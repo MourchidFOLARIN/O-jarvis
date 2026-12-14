@@ -22,7 +22,7 @@ from ojarvis.events.bus import EventBus
 from ojarvis.llm.errors import LLMError
 from ojarvis.llm.router import ModelRouter
 from ojarvis.llm.types import LLMRequest, Message
-from ojarvis.media.images import delivery_channel
+from ojarvis.media.images import delivering_to, delivery_channel
 from ojarvis.permissions.gate import Approval, PermissionGate
 from ojarvis.tools.base import ToolOutput
 from ojarvis.tools.guards import DATA_RULE, as_data
@@ -180,10 +180,7 @@ class PlanExecutor:
         """Annonce les images jointes. Les octets restent sur l'étagère jusqu'à l'envoi."""
         if not output.images:
             return []
-        shown = [
-            {"id": image.id, "kind": image.kind, "mime": image.mime, "warning": image.warning}
-            for image in output.images
-        ]
+        shown = [image.shown() for image in output.images]
         await self._bus.publish(
             "image.ready",
             {
@@ -198,11 +195,8 @@ class PlanExecutor:
 
     async def run(self, plan_id: str, *, double_confirmed: bool = False) -> None:
         plan = await self._plans.get(plan_id)
-        channel_token = delivery_channel.set(await self._channel_of(plan))
-        try:
+        with delivering_to(await self._channel_of(plan)):
             await self._run(plan, double_confirmed=double_confirmed)
-        finally:
-            delivery_channel.reset(channel_token)
 
     async def _run(self, plan: PlanRecord, *, double_confirmed: bool) -> None:
         plan_id = plan.id
