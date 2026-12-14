@@ -171,6 +171,7 @@ class ShowScreen(Tool[ShowScreenArgs]):
     #: Dans l'app c'est une lecture. Sur Telegram, `level_for` passe au niveau 2.
     level: ClassVar[Level] = Level.LIRE
     os_control: ClassVar[bool] = True
+    shows_image: ClassVar[bool] = True
 
     def __init__(
         self,

@@ -85,9 +85,10 @@ class TelegramService:
         self._secret = secret
         self._chat = chat
         self._images = images
-        self._conversations = conversations or getattr(chat, "_conversations", None)
         #: Sans injection explicite, on retrouve le store du service de chat.
-        self._commands = TelegramCommands(self._conversations, self._call, self._send)
+        self._commands = TelegramCommands(
+            conversations or getattr(chat, "_conversations", None), self._call, self._send
+        )
         self._plans = plans
         self._executor = executor
         self._notifier = notifier
@@ -386,16 +387,14 @@ class TelegramService:
         if event.payload.get("status") != "failed":
             return
         plan_id = event.payload.get("id")
-        if not isinstance(plan_id, str) or self._conversations is None:
+        if not isinstance(plan_id, str):
             return
         try:
             plan = await self._plans.get(plan_id)
-            if plan.conversation_id is None:
-                return
-            conversation = await self._conversations.get(plan.conversation_id)
         except EngineError:
             return
-        if conversation.channel != "telegram":
+        # Le canal du plan : une conversation de l'app peut reprendre sur Telegram.
+        if plan.channel != "telegram":
             return
         for step in plan.steps:
             if step.tool == "montrer_ecran" and step.status == "failed" and step.error:

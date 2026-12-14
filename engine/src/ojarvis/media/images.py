@@ -26,6 +26,10 @@ portal_hint: ContextVar[Hint | None] = ContextVar("ojarvis_portal_hint", default
 #: Canaux où l'image quitte la machine. L'app, la voix et le shell la gardent ici.
 LEAVES_THE_MACHINE = frozenset({"telegram"})
 
+#: Canaux qui affichent une image jointe : la conversation de l'app, une photo sur Telegram.
+#: La voix, le terminal, le panneau de Chrome et les automatisations n'en montrent aucune.
+SHOWS_IMAGES = frozenset({"app", "telegram"})
+
 #: Au-delà, l'image n'est plus « en cours d'envoi » : on l'oublie, même si personne ne l'a lue.
 DEFAULT_TTL_S = 120.0
 MAX_BYTES = 4_000_000

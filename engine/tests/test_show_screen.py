@@ -11,12 +11,13 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
+from ojarvis.agent.plans import PLAN_TOOL
 from ojarvis.core.errors import InvalidInputError
 from ojarvis.llm.providers.fake import FakeProvider
 from ojarvis.llm.types import ToolCall
 from ojarvis.media.images import ImageShelf, delivery_channel, portal_hint
 from ojarvis.services import Services
-from ojarvis.testing.chat import read_sse, scripted, tool_messages
+from ojarvis.testing.chat import read_sse, scripted, tool_messages, wait_plan
 from ojarvis.tools.base import Level
 from ojarvis.tools.screen import PORTAL_HINT, ShowScreen, warn_remote_portal
 from tests.test_screen_capture import budget_capture
@@ -140,3 +141,72 @@ def test_the_app_shows_the_capture_then_forgets_it(
     assert client.get(f"/v1/images/{image['id']}").status_code == 404
     assert client.get("/v1/images/pas-un-id").status_code == 404
     assert services.images.get(image["id"]) is None
+
+
+def test_a_plan_made_in_the_app_shows_the_capture_there(
+    client: TestClient,
+    services: Services,
+    llm: dict[str, FakeProvider],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """La conversation est née sur Telegram et continue dans l'app : un plan proposé dans
+    l'app montre la capture dans l'app (niveau 1), sans l'envoyer ni échouer."""
+    client.patch("/v1/settings", json={"os_control_enabled": True})
+
+    async def grab() -> bytes:
+        return _png()
+
+    monkeypatch.setattr(services.tools.get("montrer_ecran"), "_grab", grab)
+    assert client.portal is not None
+    born = client.portal.call(services.conversations.create, "telegram")
+    step = {"outil": "montrer_ecran", "arguments": {}, "pourquoi": "Tu veux voir ton écran."}
+    llm["deepseek"]._script = scripted(
+        [[ToolCall("p", PLAN_TOOL, {"titre": "Montrer l'écran", "etapes": [step]})]],
+        "Je te montre ton écran.",
+    )
+    events = read_sse(
+        client.post(
+            "/v1/chat", json={"text": "Montre-moi l'écran", "conversation_id": born.id}
+        ).text
+    )
+    [plan_id] = next(data["plans"] for name, data in events if name == "done")
+    plan = wait_plan(client, plan_id)
+    assert plan["status"] == "done", plan["steps"][0].get("error")
+    stored = client.get(f"/v1/conversations/{born.id}").json()["messages"]
+    [shown] = stored[-1]["meta"]["images"]
+    assert services.images.get(shown["id"]) is not None
+
+
+def test_the_capture_is_offered_only_where_an_image_shows(services: Services) -> None:
+    def offered(channel: str) -> bool:
+        specs = services.tools.specs(max_level=Level.DETRUIRE, channel=channel)
+        return "montrer_ecran" in {spec.name for spec in specs}
+
+    assert offered("app")
+    assert offered("telegram")
+    assert not any(offered(c) for c in ("voice", "shell", "chrome", "automation"))
+
+
+def test_by_voice_jarvis_does_not_pretend_to_show_the_screen(
+    client: TestClient,
+    services: Services,
+    llm: dict[str, FakeProvider],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client.patch("/v1/settings", json={"os_control_enabled": True})
+    grabs: list[int] = []
+
+    async def grab() -> bytes:
+        grabs.append(1)
+        return _png()
+
+    monkeypatch.setattr(services.tools.get("montrer_ecran"), "_grab", grab)
+    llm["deepseek"]._script = scripted([[ToolCall("c", "montrer_ecran", {})]], "D'accord.")
+    asked = {"text": "Montre-moi l'écran", "channel": "voice"}
+    events = read_sse(client.post("/v1/chat", json=asked).text)
+    assert not [data for name, data in events if name == "image"]
+    assert grabs == []
+    [told] = tool_messages(llm["deepseek"])
+    assert "ne s'affiche pas" in told
+    first, _ = llm["deepseek"].requests[0]
+    assert "montrer_ecran" not in {tool.name for tool in first.tools or []}

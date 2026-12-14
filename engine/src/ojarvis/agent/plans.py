@@ -21,6 +21,7 @@ from ojarvis.core.errors import InvalidInputError, NotFoundError
 from ojarvis.db.engine import Database
 from ojarvis.db.models import Plan, PlanStep
 from ojarvis.llm.types import ToolSpec
+from ojarvis.media.images import delivery_channel
 from ojarvis.permissions.gate import PermissionGate
 from ojarvis.tools.base import Level
 
@@ -115,6 +116,8 @@ class PlanRecord:
     decided_at: datetime | None
     result: str | None
     steps: list[StepRecord]
+    #: Où le plan a été proposé : l'exécution reprend ce canal (voir `create`).
+    channel: str = "app"
 
 
 def _readable(description: str) -> str:
@@ -148,6 +151,7 @@ def _record(plan: Plan, steps: list[PlanStep]) -> PlanRecord:
             )
             for s in sorted(steps, key=lambda s: s.position)
         ],
+        plan.channel,
     )
 
 
@@ -160,6 +164,8 @@ class PlanStore:
         self, plan: PlanIn, *, conversation_id: str | None, request: str, tainted: bool
     ) -> PlanRecord:
         """Vérifie chaque étape (outil, arguments, niveau) avant d'enregistrer le plan."""
+        # Les niveaux et les descriptions dépendent du canal du tour : on le garde avec eux.
+        channel = delivery_channel.get()
         checked: list[tuple[StepIn, int, str]] = []
         for position, step in enumerate(plan.etapes, 1):
             for match in PLACEHOLDER.finditer(str(step.arguments)):
@@ -189,6 +195,7 @@ class PlanStore:
                 status="proposed",
                 max_level=max(level for _, level, _ in checked),
                 tainted=tainted,
+                channel=channel,
                 created_at=now,
                 updated_at=now,
                 decided_at=None,

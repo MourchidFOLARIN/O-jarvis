@@ -13,6 +13,7 @@ from typing import Any
 
 from ojarvis.audit.journal import AuditJournal
 from ojarvis.core.errors import EngineError
+from ojarvis.media.images import SHOWS_IMAGES, delivery_channel
 from ojarvis.tools.base import Level, Tool, ToolArgs, ToolContext, ToolOutput, ToolRegistry
 
 
@@ -39,6 +40,11 @@ class OsControlDisabledError(EngineError):
 class ChromeUnavailableError(EngineError):
     status_code = 409
     code = "chrome_unavailable"
+
+
+class NotShownHereError(EngineError):
+    status_code = 409
+    code = "not_shown_here"
 
 
 class PermissionGate:
@@ -70,6 +76,11 @@ class PermissionGate:
             raise ChromeUnavailableError(
                 "L'extension Chrome d'O-jarvis n'est pas branchée : ouvre Chrome (avec "
                 "l'extension installée) pour que je voie et agisse dans tes onglets."
+            )
+        if tool.shows_image and delivery_channel.get() not in SHOWS_IMAGES:
+            raise NotShownHereError(
+                "Ici, une image ne s'affiche pas : propose de la montrer dans l'app ou sur "
+                "Telegram."
             )
         args = tool.parse(raw_args)
         return tool, args, tool.level_for(args)

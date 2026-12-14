@@ -53,6 +53,7 @@ from ojarvis.core.logs import get_logger
 from ojarvis.events.bus import EventBus
 from ojarvis.extension import Reviewer, talks_to_network
 from ojarvis.llm.types import ToolCall, ToolSpec
+from ojarvis.media.images import delivery_channel
 from ojarvis.permissions.gate import PermissionGate
 from ojarvis.security.redaction import REDACTOR
 from ojarvis.tools.base import LEVEL_LABELS, Level
@@ -191,6 +192,7 @@ class Agent:
             os_control=self._gate.os_control(),
             shell_mode=shell_mode,
             chrome=self._gate.chrome() and not away,
+            channel=delivery_channel.get(),
         )
         return [*specs, plan_tool_spec()]
 

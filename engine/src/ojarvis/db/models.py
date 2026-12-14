@@ -207,6 +207,9 @@ class Plan(Base):
     max_level: Mapped[int]
     #: Proposé après lecture d'un contenu externe (page, fichier) : vigilance à la validation.
     tainted: Mapped[bool] = mapped_column(default=False)
+    #: Le canal où il a été proposé : ses niveaux en dépendent (montrer l'écran sur Telegram
+    #: est un envoi), et l'exécution le reprend.
+    channel: Mapped[str] = mapped_column(String(16), default="app", server_default="app")
     created_at: Mapped[datetime]
     updated_at: Mapped[datetime]
     decided_at: Mapped[datetime | None]

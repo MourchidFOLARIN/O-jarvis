@@ -122,7 +122,7 @@ flowchart LR
 ```
 
 - **Applications** (`desktop/apps.py`) : index du menu (fichiers `.desktop`, noms traduits), ouverture par `gtk-launch`, fermeture par SIGTERM de tes seuls processus.
-- **Écran** (`desktop/screen.py`) : portail `xdg-desktop-portal` sous Wayland, `mss` sous X11 ; image réduite en JPEG. `regarder_ecran` ne garde qu'une description. `montrer_ecran` joint l'image à la réponse (étagère en mémoire, effacée après l'envoi) : dans l'app elle s'affiche, sur Telegram elle part en photo après une validation de niveau 2.
+- **Écran** (`desktop/screen.py`) : portail `xdg-desktop-portal` sous Wayland, `mss` sous X11 ; image réduite en JPEG. `regarder_ecran` ne garde qu'une description. `montrer_ecran` joint l'image à la réponse (étagère en mémoire, effacée après l'envoi) : dans l'app elle s'affiche, sur Telegram elle part en photo après une validation de niveau 2. Proposé seulement là où une image s'affiche (app, Telegram). Un plan garde le canal où il a été proposé : une conversation de l'app reprise sur Telegram y reçoit la photo.
 - **Outils** (`tools/desktop.py`) : marqués « contrôle du PC » ; la porte les refuse tant que le réglage est éteint.
 
 ## Jarvis s'étend

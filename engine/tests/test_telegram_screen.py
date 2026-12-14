@@ -12,11 +12,11 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from ojarvis.core.errors import UnavailableError
-from ojarvis.desktop.screen import portal_refusal
+from ojarvis.desktop.screen import PORTAL_APP_ID, portal_refusal
 from ojarvis.llm.providers.fake import FakeProvider
 from ojarvis.llm.types import ToolCall
 from ojarvis.services import Services
-from ojarvis.testing.chat import scripted, wait_plan
+from ojarvis.testing.chat import read_sse, scripted, wait_plan
 from tests.test_telegram import (  # noqa: F401 - telegram_fixture : la fixture « telegram »
     ME,
     STRANGER,
@@ -113,7 +113,7 @@ def test_a_gnome_refusal_on_telegram_says_where_to_allow_it(
     assert client.patch("/v1/settings", json={"os_control_enabled": True}).status_code == 200
 
     async def grab() -> bytes:
-        raise UnavailableError(portal_refusal(timed_out=False))
+        raise UnavailableError(portal_refusal(timed_out=False, refused=PORTAL_APP_ID))
 
     _screen(services, monkeypatch, grab)
     llm["deepseek"]._script = scripted([[ToolCall("c", "montrer_ecran", {})]])
@@ -144,3 +144,44 @@ def test_a_gnome_refusal_on_telegram_says_where_to_allow_it(
     assert "ne liste pas" in refused
     assert "io.github.octavebahoun.ojarvis" in refused
     assert _photos(telegram) == []
+
+
+def test_an_app_conversation_resumed_on_telegram_sends_the_photo(
+    client: TestClient,
+    services: Services,
+    telegram: FakeTelegram,
+    llm: dict[str, FakeProvider],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """La conversation est née dans l'app ; la capture est demandée et validée sur le
+    téléphone : elle y part en photo. Le canal du plan compte, pas celui de la conversation."""
+    assert client.patch("/v1/settings", json={"os_control_enabled": True}).status_code == 200
+
+    async def grab() -> bytes:
+        raw = io.BytesIO()
+        Image.new("RGB", (40, 30), (10, 180, 40)).save(raw, "PNG")
+        return raw.getvalue()
+
+    _screen(services, monkeypatch, grab)
+    llm["deepseek"]._script = scripted([], "Bonjour.")
+    events = read_sse(client.post("/v1/chat", json={"text": "Bonjour"}).text)
+    conversation_id = next(data["conversation_id"] for name, data in events if name == "done")
+    resume = {"id": "q5", "from": {"id": ME}, "data": f"conv:{conversation_id}"}
+    resume["message"] = {"message_id": 12, "chat": {"id": ME}, "text": "Tes conversations"}
+    handle(client, services, {"update_id": 5, "callback_query": resume})
+
+    llm["deepseek"]._script = scripted([[ToolCall("c", "montrer_ecran", {})]], "Si tu valides.")
+    handle(client, services, message(ME, text="Montre-moi mon écran"))
+    offer = telegram.sent()[-1]
+    plan_id = offer["reply_markup"]["inline_keyboard"][0][0]["callback_data"].split(":", 1)[1]
+    assert client.get(f"/v1/plans/{plan_id}").json()["conversation_id"] == conversation_id
+    approve = {"id": "q6", "from": {"id": ME}, "data": f"ok:{plan_id}"}
+    approve["message"] = {"message_id": 13, "chat": {"id": ME}, "text": offer["text"]}
+    handle(client, services, {"update_id": 6, "callback_query": approve})
+    assert wait_plan(client, plan_id)["status"] == "done"
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and not _photos(telegram):
+        time.sleep(0.02)
+    [photo] = _photos(telegram)
+    assert photo["chat_id"] == str(ME)
+    assert services.images._items == {}

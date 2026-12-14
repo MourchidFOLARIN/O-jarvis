@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from ojarvis.core.errors import InvalidInputError
 from ojarvis.llm.types import ToolSpec
+from ojarvis.media.images import SHOWS_IMAGES
 
 if TYPE_CHECKING:
     from ojarvis.sandbox.runner import SandboxRunner
@@ -120,6 +121,9 @@ class Tool[A: ToolArgs](ABC):
     shell_only: ClassVar[bool] = False
     #: Voit et agit dans ton Chrome par l'extension d'O-jarvis : seulement quand elle est branchée.
     chrome_tab: ClassVar[bool] = False
+    #: Son résultat est une image : proposé et accepté seulement là où elle s'affiche
+    #: (SHOWS_IMAGES). Ailleurs, Jarvis dirait « voici » sans rien montrer.
+    shows_image: ClassVar[bool] = False
 
     def parse(self, raw: dict[str, Any]) -> A:
         try:
@@ -199,6 +203,7 @@ class ToolRegistry:
         os_control: bool = True,
         shell_mode: bool = False,
         chrome: bool = False,
+        channel: str = "app",
     ) -> list[ToolSpec]:
         return [
             t.spec()
@@ -207,6 +212,7 @@ class ToolRegistry:
             and (os_control or not t.os_control)
             and (shell_mode or not t.shell_only)
             and (chrome or not t.chrome_tab)
+            and (channel in SHOWS_IMAGES or not t.shows_image)
         ]
 
     def catalog(self) -> list[dict[str, Any]]:

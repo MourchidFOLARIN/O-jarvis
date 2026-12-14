@@ -17,6 +17,7 @@ import os
 import secrets
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from ojarvis.core.errors import UnavailableError
@@ -27,37 +28,69 @@ log = get_logger(__name__)
 PORTAL_TIMEOUT_S = 30.0
 #: Identifiant sous lequel le portail reconnaît l'application installée (fichier .desktop).
 PORTAL_APP_ID = "io.github.octavebahoun.ojarvis"
-#: Le message tient dans la colonne d'erreur d'une étape de plan (500 caractères).
-_PORTAL_RESET = (
-    "dbus-send --session --dest=org.freedesktop.impl.portal.PermissionStore "
-    "/org/freedesktop/impl/portal/PermissionStore "
-    "org.freedesktop.impl.portal.PermissionStore.DeletePermission "
-    f"string:screenshot string:{PORTAL_APP_ID}"
-)
-_PORTAL_WHERE = (
-    " Hors Flatpak, Paramètres → Applications ne liste pas O-jarvis. "
-    f"Pour que GNOME redemande, devant le PC : {_PORTAL_RESET}"
-)
+#: Le magasin où le portail retient l'accord de capture : table « screenshot », entrée
+#: « screenshot », une valeur par application.
+_STORE = "org.freedesktop.impl.portal.PermissionStore"
+_STORE_PATH = "/org/freedesktop/impl/portal/PermissionStore"
 
 
-def portal_refusal(*, timed_out: bool) -> str:
+def portal_reset(app_id: str) -> str:
+    """La commande qui efface le refus retenu pour cette application : GNOME redemandera.
+
+    Un appel de méthode (--print-reply : sans lui, dbus-send émet un signal qui ne fait rien),
+    avec ses trois arguments : table, entrée, application.
+    """
+    return (
+        f"dbus-send --session --print-reply --dest={_STORE} {_STORE_PATH} "
+        f"{_STORE}.DeletePermission string:screenshot string:screenshot string:{app_id}"
+    )
+
+
+def portal_refusal(*, timed_out: bool, refused: str | None = None) -> str:
     """Où redonner l'accord : le portail, pas un réglage de GNOME qui n'existe pas.
 
     Une application installée hors Flatpak n'apparaît pas dans Paramètres → Applications.
-    Le refus est retenu par le magasin de permissions du portail ; l'effacer fait réapparaître
-    la demande, sur l'écran du PC.
+    `refused` : l'identifiant sous lequel le portail retient le refus (vide si Jarvis a été
+    lancé depuis un terminal). L'effacer fait reposer la question, sur l'écran du PC. Le
+    message tient dans la colonne d'erreur d'une étape de plan (500 caractères).
     """
     if timed_out:
-        lead = (
+        # Une question restée sans réponse n'est pas retenue : rien à effacer.
+        return (
             "Capture refusée par le bureau (GNOME), pas par Jarvis : personne n'a répondu "
             "sur l'écran du PC. Depuis Telegram, accepte devant la machine."
         )
-    else:
-        lead = (
-            "Capture refusée par le bureau (GNOME), pas par Jarvis. L'accord se donne sur "
-            "l'écran du PC ; depuis Telegram, une fois devant la machine."
-        )
-    return lead + _PORTAL_WHERE
+    lead = (
+        "Capture refusée par le bureau (GNOME), pas par Jarvis. L'accord se donne sur "
+        "l'écran du PC ; depuis Telegram, une fois devant la machine."
+    )
+    if refused is None:
+        return lead + " GNOME reposera la question à la prochaine demande."
+    return (
+        lead + " Hors Flatpak, Paramètres → Applications ne liste pas O-jarvis. Pour que "
+        f"GNOME redemande : {portal_reset(refused)}"
+    )
+
+
+def _refused_app(connection: Any) -> str | None:
+    """Sous quel identifiant le portail retient le refus : l'app installée, ou vide pour
+    un lancement depuis un terminal. Aucun des deux : rien n'est retenu."""
+    from jeepney import DBusAddress, new_method_call  # noqa: PLC0415
+    from jeepney.wrappers import DBusErrorResponse  # noqa: PLC0415
+
+    store = DBusAddress(_STORE_PATH, bus_name=_STORE, interface=_STORE)
+    lookup = new_method_call(store, "Lookup", "ss", ("screenshot", "screenshot"))
+    try:
+        permissions, _ = connection.send_and_get_reply(lookup, timeout=5).body
+    except DBusErrorResponse:
+        return None  # aucune entrée : aucun accord ni refus retenu
+    except Exception:
+        log.warning("portal_store_unreadable")
+        return PORTAL_APP_ID  # la meilleure supposition : l'app installée
+    for app_id in (PORTAL_APP_ID, ""):
+        if "no" in permissions.get(app_id, ()):
+            return app_id
+    return None
 
 
 def session_type() -> str:
@@ -174,9 +207,10 @@ def _capture_portal() -> bytes:
             except TimeoutError as exc:
                 # La demande est sur l'écran du PC : on le dit, on n'attend pas en silence.
                 raise UnavailableError(portal_refusal(timed_out=True)) from exc
-    code, results = signal.body
-    if code != 0:
-        raise UnavailableError(portal_refusal(timed_out=False))
+        code, results = signal.body
+        if code != 0:
+            refused = _refused_app(connection)
+            raise UnavailableError(portal_refusal(timed_out=False, refused=refused))
     uri = results.get("uri", ("s", ""))[1]
     path = Path(unquote(urlsplit(uri).path))
     try:

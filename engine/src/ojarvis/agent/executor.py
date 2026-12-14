@@ -158,16 +158,6 @@ class PlanExecutor:
         await self._publish(plan_id, status="refused")
         return await self._plans.get(plan_id)
 
-    async def _channel_of(self, plan: PlanRecord) -> str:
-        """Le canal de la conversation : sur Telegram, montrer l'écran est un envoi."""
-        if not plan.conversation_id:
-            return "app"
-        try:
-            conversation = await self._conversations.get(plan.conversation_id)
-        except EngineError:
-            return "app"
-        return conversation.channel
-
     @staticmethod
     def _message_meta(plan_id: str, shown: list[dict[str, str]]) -> dict[str, Any]:
         """Telegram efface l'image tout de suite : l'historique ne garde pas un identifiant mort."""
@@ -195,7 +185,9 @@ class PlanExecutor:
 
     async def run(self, plan_id: str, *, double_confirmed: bool = False) -> None:
         plan = await self._plans.get(plan_id)
-        with delivering_to(await self._channel_of(plan)):
+        # Le canal où le plan a été proposé, et validé tel quel : pas celui où la conversation
+        # est née (elle peut reprendre sur Telegram, ou dans l'app).
+        with delivering_to(plan.channel):
             await self._run(plan, double_confirmed=double_confirmed)
 
     async def _run(self, plan: PlanRecord, *, double_confirmed: bool) -> None:
