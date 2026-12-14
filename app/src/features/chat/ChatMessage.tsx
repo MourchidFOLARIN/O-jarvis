@@ -109,9 +109,19 @@ function ToolActivityList({ tools }: { tools: ToolActivity[] }) {
 
 /** Une image jointe (capture, et plus tard un graphique ou une page), avec de quoi l'enregistrer. */
 function AttachedPicture({ image }: { image: ShownImage }) {
-  const { url, missing } = useShownImage(image.id);
+  const { url, missing, failed, retry } = useShownImage(image.id);
   const label = labelFor(image.kind);
   if (missing) return <p className={styles.note}>Cette capture a été effacée.</p>;
+  if (failed) {
+    return (
+      <p className={styles.note} role="alert">
+        {label} : lecture impossible pour l'instant.{" "}
+        <Button size="sm" variant="secondary" onClick={retry}>
+          Réessayer
+        </Button>
+      </p>
+    );
+  }
   if (!url) {
     return (
       <p className={styles.waiting} role="status">

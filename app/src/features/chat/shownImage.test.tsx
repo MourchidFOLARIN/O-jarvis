@@ -74,6 +74,25 @@ describe("Image jointe à la conversation", () => {
     expect(await screen.findByText("Cette capture a été effacée.")).toBeInTheDocument();
   });
 
+  it("ne reste pas en chargement quand le moteur ne répond pas, et réessaie", async () => {
+    let down = true;
+    const { client } = fakeEngine((method) => {
+      if (method === "DELETE") return [204, null];
+      return down ? [503, {}] : [200, {}];
+    });
+    renderScreen(
+      <ul>
+        <ChatMessage item={reply()} />
+      </ul>,
+      { client },
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent("lecture impossible");
+    expect(screen.queryByText(/en chargement/)).not.toBeInTheDocument();
+    down = false;
+    await userEvent.click(screen.getByRole("button", { name: "Réessayer" }));
+    expect(await screen.findByRole("img", { name: "Capture de ton écran" })).toBeInTheDocument();
+  });
+
   it("garde l'image quand la conversation rechargée ne la connaît plus", () => {
     const direct = reply();
     const stored = reply({ key: "m2", images: [] });

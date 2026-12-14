@@ -23,6 +23,10 @@ export function loadShownImage(client: EngineClient, id: string): Promise<string
     return url;
   });
   loaded.set(id, pending);
+  // Un échec (moteur injoignable, erreur) n'est pas gardé : le prochain essai relit l'image.
+  pending.catch(() => {
+    if (loaded.get(id) === pending) loaded.delete(id);
+  });
   return pending;
 }
 
@@ -47,24 +51,43 @@ export function labelFor(kind: string): string {
   return kind === "ecran" ? "Capture de ton écran" : "Image jointe";
 }
 
-/** `missing` : le moteur l'a déjà effacée (rechargement de la page, envoi terminé). */
-export function useShownImage(id: string): { url: string | null; missing: boolean } {
+interface ShownImageState {
+  url: string | null;
+  /** Le moteur l'a déjà effacée (rechargement de la page, envoi terminé). */
+  missing: boolean;
+  /** La lecture a échoué (moteur injoignable) : `retry` la relance. */
+  failed: boolean;
+  retry: () => void;
+}
+
+export function useShownImage(id: string): ShownImageState {
   const client = useEngineStore((s) => s.client);
   const [url, setUrl] = useState<string | null>(null);
   const [missing, setMissing] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!client) return;
     let cancelled = false;
-    void loadShownImage(client, id).then((next) => {
-      if (cancelled) return;
-      if (next) setUrl(next);
-      else setMissing(true);
-    });
+    loadShownImage(client, id).then(
+      (next) => {
+        if (cancelled) return;
+        if (next) setUrl(next);
+        else setMissing(true);
+      },
+      () => {
+        if (!cancelled) setFailed(true);
+      },
+    );
     return () => {
       cancelled = true;
     };
-  }, [client, id]);
+  }, [client, id, attempt]);
 
-  return { url, missing };
+  const retry = () => {
+    setFailed(false);
+    setAttempt((n) => n + 1);
+  };
+  return { url, missing, failed, retry };
 }
