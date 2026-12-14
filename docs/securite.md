@@ -62,7 +62,7 @@ Désactivé par défaut. Tant qu'il l'est, les outils du PC (applications, dépl
 
 - **Ouvrir** : `gtk-launch -- <identifiant>`, comme le menu d'Ubuntu ; jamais de shell, jamais la commande `Exec` interprétée par Jarvis. Ouvrir est une action : un plan à valider.
 - **Fermer** : SIGTERM (l'application peut demander d'enregistrer), seulement à tes processus, et jamais à la session, à un shell, à Python, à Jarvis ni à un lanceur partagé (`flatpak`, `snap`). Si d'autres entrées du menu partagent le programme (Chrome et ses applis web), l'écran de validation le dit.
-- **L'écran** : la capture passe par le portail du bureau sous Wayland ; le fichier écrit par le portail est effacé dès qu'il est lu ; rien n'est gardé ni écrit dans les traces. Par défaut, elle est lue **en local** (Ollama) : aucun filtre ne sait masquer un secret affiché dans une image, et les offres gratuites en ligne peuvent garder ce qu'on leur envoie. « En ligne » (OpenRouter) est un choix explicite ; la description qui revient est une donnée encadrée, et ses secrets connus sont masqués avant d'aller au modèle principal.
+- **L'écran** : la capture passe par le portail du bureau sous Wayland ; le fichier écrit par le portail est effacé dès qu'il est lu ; rien n'est gardé sur le disque ni écrit dans les traces. Par défaut, elle est lue **en local** (Ollama) : aucun filtre ne sait masquer un secret affiché dans une image, et les offres gratuites en ligne peuvent garder ce qu'on leur envoie. « En ligne » (OpenRouter) est un choix explicite ; la description qui revient est une donnée encadrée, et ses secrets connus sont masqués avant d'aller au modèle principal. Montrer la capture elle-même la garde en mémoire le temps de l'affichage, avec un avertissement (masquer une zone ou recadrer). L'envoyer sur Telegram la fait sortir de la machine : niveau 2, validé avant l'envoi, puis l'image est effacée.
 - **Les fichiers** : déplacer, copier et créer suivent les règles des fichiers ci-dessus (dossier personnel seulement, dossiers sensibles refusés) ; ce sont des actions à valider.
 
 ## Le code
@@ -75,7 +75,7 @@ Une automatisation n'a que les outils de lecture. S'il faut agir, elle prépare 
 
 ## Telegram
 
-Seul l'identifiant `TELEGRAM_ALLOWED_USER_ID` est servi ; tout autre expéditeur est ignoré et journalisé (`telegram.rejected`). Un plan de niveau 2 se valide par un bouton, et la décision est journalisée avec son canal ; un plan de niveau 3 ne se valide jamais depuis Telegram, même par un clic forgé. Le jeton du bot fait partie de l'adresse de l'API : aucune erreur ni aucun log ne la reprend.
+Seul l'identifiant `TELEGRAM_ALLOWED_USER_ID` est servi ; tout autre expéditeur est ignoré et journalisé (`telegram.rejected`). Un plan de niveau 2 se valide par un bouton, et la décision est journalisée avec son canal ; un plan de niveau 3 ne se valide jamais depuis Telegram, même par un clic forgé. Une capture envoyée sur le téléphone passe par ce plan : la photo (`sendPhoto`) ne part qu'après le bouton, puis elle est effacée. Le jeton du bot fait partie de l'adresse de l'API : aucune erreur ni aucun log ne la reprend.
 
 ## Les intégrations (MCP)
 

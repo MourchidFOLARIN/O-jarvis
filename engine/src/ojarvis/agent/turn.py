@@ -10,6 +10,7 @@ from ojarvis.agent.plans import (
     PlanRecord,
 )
 from ojarvis.core.errors import EngineError
+from ojarvis.tools.base import AttachedImage
 
 
 @dataclass
@@ -28,6 +29,8 @@ class AgentTurn:
     web: bool = False
     tools: list[dict[str, Any]] = field(default_factory=list)
     plans: list[str] = field(default_factory=list)
+    #: Images jointes pendant le tour (identifiant, genre, avertissement) : pas les octets.
+    images: list[dict[str, str]] = field(default_factory=list)
     #: Adresses connues pendant ce tour : celles de ta demande et celles lues (liens, résultats).
     known_urls: set[str] = field(default_factory=set)
 
@@ -51,3 +54,4 @@ class CallOutcome:
     event: dict[str, Any]
     is_error: bool = False
     plan: PlanRecord | None = None
+    images: tuple[AttachedImage, ...] = ()

@@ -57,6 +57,7 @@ from ojarvis.llm.types import (
     ToolCallStarted,
     Usage,
 )
+from ojarvis.media.images import delivery_channel
 from ojarvis.memory.graph import GraphStore
 from ojarvis.memory.store import MemoryStore
 from ojarvis.security.redaction import REDACTOR
@@ -218,6 +219,7 @@ class ChatService(ChatLearning):
                         conversation_id=conversation.id,
                         user_text=request_text,
                         shell_folder=shell_folder,
+                        channel=channel,
                     ):
                         yield event
                 except LLMError as error:
@@ -258,8 +260,34 @@ class ChatService(ChatLearning):
         conversation_id: str,
         user_text: str,
         shell_folder: str | None = None,
+        channel: str = "app",
     ) -> AsyncIterator[ChatEvent]:
         """Réponse du modèle ; s'il appelle des outils, on les traite et il reprend."""
+        # Le niveau de `montrer_ecran` en dépend : sur Telegram, l'image quitte la machine.
+        channel_token = delivery_channel.set(channel)
+        try:
+            async for event in self._reply_with_channel(
+                task,
+                request,
+                turn,
+                conversation_id=conversation_id,
+                user_text=user_text,
+                shell_folder=shell_folder,
+            ):
+                yield event
+        finally:
+            delivery_channel.reset(channel_token)
+
+    async def _reply_with_channel(
+        self,
+        task: TaskType,
+        request: LLMRequest,
+        turn: _Turn,
+        *,
+        conversation_id: str,
+        user_text: str,
+        shell_folder: str | None = None,
+    ) -> AsyncIterator[ChatEvent]:
         agent = self._agent
         limit = MAX_TOOL_ROUNDS if shell_folder is None else SHELL_TOOL_ROUNDS
         if agent is not None:
@@ -445,6 +473,15 @@ class ChatService(ChatLearning):
             )
             span.set(status=outcome.event.get("status"), error=outcome.event.get("error"))
         yield ChatEvent("tool", outcome.event)
+        for image in outcome.images:
+            shown = {
+                "id": image.id,
+                "kind": image.kind,
+                "mime": image.mime,
+                "warning": image.warning,
+            }
+            turn.agent.images.append(shown)
+            yield ChatEvent("image", shown)
         if outcome.plan is not None:
             # Le résumé de l'agent porte les diffs et l'avis du relecteur, s'il y en a.
             summary = outcome.event.get("plan") or plan_summary(outcome.plan)

@@ -20,12 +20,31 @@ from PIL import Image
 
 from ojarvis.core.errors import UnavailableError
 from ojarvis.desktop import screen
-from ojarvis.desktop.screen import capture, shrink
+from ojarvis.desktop.screen import capture, for_display, portal_refusal, shrink
 from ojarvis.llm.errors import RateLimitedError
 from ojarvis.llm.providers.fake import FakeProvider, FakeReply
 from ojarvis.llm.types import LLMRequest
 from ojarvis.services import Services
 from ojarvis.tools.screen import LookAtScreen
+
+
+def test_a_shown_capture_can_hide_a_zone_and_crop() -> None:
+    image = Image.new("RGB", (100, 80), (220, 30, 30))
+    raw = io.BytesIO()
+    image.save(raw, "PNG")
+    png = raw.getvalue()
+    hidden = for_display(png, masks=((0.0, 0.0, 1.0, 1.0),))
+    with Image.open(io.BytesIO(hidden)) as out:
+        assert out.format == "JPEG"
+        black = out.getpixel((50, 40))
+        assert isinstance(black, tuple)
+        assert sum(black) < 30
+    cropped = for_display(png, crop=(0.0, 0.0, 0.5, 1.0))
+    with Image.open(io.BytesIO(cropped)) as out:
+        assert out.size == (50, 80)
+        red = out.getpixel((2, 2))
+        assert isinstance(red, tuple)
+        assert red[0] > 180
 
 
 def test_shrink_keeps_proportions_and_makes_a_jpeg() -> None:
@@ -70,8 +89,8 @@ class FakeBus:
 
     unique_name = ":1.42"
 
-    def __init__(self, code: int, uri: str) -> None:
-        self.code, self.uri = code, uri
+    def __init__(self, code: int, uri: str, *, times_out: bool = False) -> None:
+        self.code, self.uri, self.times_out = code, uri, times_out
         self.sent: list[Any] = []
 
     def __enter__(self) -> FakeBus:
@@ -90,6 +109,8 @@ class FakeBus:
 
     def recv_until_filtered(self, responses: Any, timeout: float) -> Any:
         del responses, timeout
+        if self.times_out:
+            raise TimeoutError
         return SimpleNamespace(body=(self.code, {"uri": ("s", self.uri)}))
 
 
@@ -115,10 +136,26 @@ def test_the_portal_capture_is_read_then_deleted(
 def test_a_refused_portal_capture_is_a_clear_error(monkeypatch: pytest.MonkeyPatch) -> None:
     bus = FakeBus(1, "")
     monkeypatch.setattr("jeepney.io.blocking.open_dbus_connection", lambda **_: bus)
-    # Le refus vient de GNOME, pas d'un réglage de Jarvis : le message le dit, et où le changer.
+    # Le refus vient de GNOME, pas d'un réglage de Jarvis qui n'existe pas (hors Flatpak).
     with pytest.raises(UnavailableError, match="refusée par le bureau") as refused:
         screen._capture_portal()
-    assert "pas par Jarvis" in refused.value.message
+    message = refused.value.message
+    assert "pas par Jarvis" in message
+    assert "ne liste pas" in message
+    assert "DeletePermission" in message
+    assert "io.github.octavebahoun.ojarvis" in message
+    assert len(message) <= 500  # tient dans l'erreur d'une étape, sans être coupé
+    assert portal_refusal(timed_out=False) == message
+
+
+def test_a_portal_that_nobody_answers_says_where_to_look(monkeypatch: pytest.MonkeyPatch) -> None:
+    bus = FakeBus(0, "", times_out=True)
+    monkeypatch.setattr("jeepney.io.blocking.open_dbus_connection", lambda **_: bus)
+    with pytest.raises(UnavailableError, match="personne n'a répondu") as refused:
+        screen._capture_portal()
+    assert "écran du PC" in refused.value.message
+    assert "DeletePermission" in refused.value.message
+    assert len(refused.value.message) <= 500
 
 
 async def test_capture_follows_the_session(monkeypatch: pytest.MonkeyPatch) -> None:

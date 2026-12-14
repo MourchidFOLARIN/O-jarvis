@@ -28,12 +28,15 @@ def test_os_control_is_off_by_default_and_gated(client: TestClient, services: Se
     names = {s.name for s in services.tools.specs(max_level=Level.DETRUIRE, os_control=False)}
     assert "ouvrir_application" not in names
     assert "regarder_ecran" not in names
+    assert "montrer_ecran" not in names
     assert "ouvrir_adresse" not in names
     catalog = {t["name"]: t for t in client.get("/v1/tools").json()}
     assert catalog["ouvrir_application"]["level"] == 2
     assert catalog["ouvrir_adresse"]["level"] == 2
     assert catalog["ouvrir_adresse"]["os_control"] is True
     assert catalog["regarder_ecran"]["level"] == 1
+    assert catalog["montrer_ecran"]["level"] == 1
+    assert catalog["montrer_ecran"]["os_control"] is True
     assert catalog["ouvrir_application"]["os_control"] is True
 
 

@@ -55,6 +55,21 @@ class FollowUp:
     why: str
 
 
+@dataclass(frozen=True, slots=True)
+class AttachedImage:
+    """Image jointe à la réponse. `kind` distingue la source (« ecran » aujourd'hui,
+    « graphique » ou « page » plus tard) sans changer l'affichage ni l'envoi.
+
+    Les octets vivent sur l'étagère (`ojarvis.media.images`), le temps de l'envoi seulement.
+    """
+
+    id: str
+    kind: str
+    mime: str = "image/jpeg"
+    #: Avertissement montré avec l'image (secrets à l'écran, par exemple). Vide s'il n'y en a pas.
+    warning: str = ""
+
+
 @dataclass(frozen=True)
 class ToolOutput:
     #: Ce que le modèle lira (s'il vient de l'extérieur, il sera marqué comme donnée).
@@ -65,6 +80,8 @@ class ToolOutput:
     external: bool = False
     source: str | None = None
     follow_up: FollowUp | None = None
+    #: Images à montrer. Jamais envoyées au modèle : il n'en reçoit que le texte.
+    images: tuple[AttachedImage, ...] = ()
 
 
 @dataclass

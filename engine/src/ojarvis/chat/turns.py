@@ -161,7 +161,14 @@ def _add_page(request: LLMRequest, turn: AgentTurn, page: BrowserPage | None) ->
 
 
 def _meta(turn: _Turn) -> dict[str, Any] | None:
-    """Outils utilisés et plans proposés : l'interface les affiche sous la réponse."""
-    if not turn.agent.tools and not turn.agent.plans:
+    """Outils, plans et images jointes : l'interface les affiche sous la réponse.
+
+    Les images ne sont que des identifiants : les octets restent sur l'étagère, le temps
+    de l'envoi.
+    """
+    if not turn.agent.tools and not turn.agent.plans and not turn.agent.images:
         return None
-    return {"tools": turn.agent.tools, "plans": turn.agent.plans}
+    meta: dict[str, Any] = {"tools": turn.agent.tools, "plans": turn.agent.plans}
+    if turn.agent.images:
+        meta["images"] = turn.agent.images
+    return meta

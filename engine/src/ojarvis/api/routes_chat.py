@@ -169,7 +169,7 @@ class MessageOut(BaseModel):
     cost_usd: float | None
     latency_ms: float | None
     trace_id: str | None
-    #: Outils utilisés et plans proposés pendant ce tour.
+    #: Outils utilisés, plans proposés, images jointes (identifiants seulement).
     meta: dict[str, Any] = Field(default_factory=dict)
 
 

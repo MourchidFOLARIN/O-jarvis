@@ -85,7 +85,12 @@ SHELL_RULES = (
 OS_CONTROL_ON = (
     "Contrôle du PC activé : tu peux ouvrir ou fermer une application, ouvrir une adresse "
     "dans son navigateur et ranger des fichiers (par un plan à valider), et regarder l'écran "
-    "avec regarder_ecran quand on te le demande. Pour cliquer dans une application de "
+    "avec regarder_ecran quand on te le demande. Pour montrer la capture elle-même "
+    "(« montre-moi mon écran », « envoie-la moi »), appelle montrer_ecran : dans l'app "
+    "l'image s'affiche dans la conversation ; sur Telegram elle quitte la machine, l'appel "
+    "devient un plan de niveau 2 à valider, et tu n'annonces pas que la photo est partie "
+    "avant cette validation. Une capture peut montrer des secrets : préviens et propose de "
+    "masquer une zone ou de recadrer. Pour cliquer dans une application de "
     "bureau : trouve d'abord l'élément avec trouver_a_l_ecran, puis propose aussitôt un plan "
     "avec cliquer_ecran et le repère rendu (il reste valable 10 minutes : ne cherche pas une "
     "seconde fois). Si l'utilisateur doit d'abord mettre la fenêtre devant, utilise "

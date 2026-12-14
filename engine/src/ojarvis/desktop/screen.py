@@ -4,8 +4,9 @@
   (D-Bus). Il enregistre une image et en rend l'adresse ; Jarvis la lit, puis l'efface.
 - X11 : capture directe (`mss`). Sert aussi aux tests, sous Xvfb.
 
-L'image est réduite (le texte reste lisible, le modèle de vision va plus vite) et réencodée
-en JPEG ; elle ne quitte la machine que si tu as choisi la lecture d'écran « en ligne ».
+L'image est réduite (le texte reste lisible) et réencodée en JPEG. Elle ne quitte la machine
+que dans deux cas : la lecture « en ligne », choisie explicitement, ou un envoi sur Telegram
+validé au préalable. Une capture montrée dans l'app n'est gardée que le temps de l'affichage.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ import asyncio
 import io
 import os
 import secrets
+from collections.abc import Sequence
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -23,6 +25,39 @@ from ojarvis.core.logs import get_logger
 log = get_logger(__name__)
 
 PORTAL_TIMEOUT_S = 30.0
+#: Identifiant sous lequel le portail reconnaît l'application installée (fichier .desktop).
+PORTAL_APP_ID = "io.github.octavebahoun.ojarvis"
+#: Le message tient dans la colonne d'erreur d'une étape de plan (500 caractères).
+_PORTAL_RESET = (
+    "dbus-send --session --dest=org.freedesktop.impl.portal.PermissionStore "
+    "/org/freedesktop/impl/portal/PermissionStore "
+    "org.freedesktop.impl.portal.PermissionStore.DeletePermission "
+    f"string:screenshot string:{PORTAL_APP_ID}"
+)
+_PORTAL_WHERE = (
+    " Hors Flatpak, Paramètres → Applications ne liste pas O-jarvis. "
+    f"Pour que GNOME redemande, devant le PC : {_PORTAL_RESET}"
+)
+
+
+def portal_refusal(*, timed_out: bool) -> str:
+    """Où redonner l'accord : le portail, pas un réglage de GNOME qui n'existe pas.
+
+    Une application installée hors Flatpak n'apparaît pas dans Paramètres → Applications.
+    Le refus est retenu par le magasin de permissions du portail ; l'effacer fait réapparaître
+    la demande, sur l'écran du PC.
+    """
+    if timed_out:
+        lead = (
+            "Capture refusée par le bureau (GNOME), pas par Jarvis : personne n'a répondu "
+            "sur l'écran du PC. Depuis Telegram, accepte devant la machine."
+        )
+    else:
+        lead = (
+            "Capture refusée par le bureau (GNOME), pas par Jarvis. L'accord se donne sur "
+            "l'écran du PC ; depuis Telegram, une fois devant la machine."
+        )
+    return lead + _PORTAL_WHERE
 
 
 def session_type() -> str:
@@ -45,6 +80,53 @@ def shrink(png_or_any: bytes, *, max_side: int) -> bytes:
         out = io.BytesIO()
         rgb.save(out, "JPEG", quality=85)
         return out.getvalue()
+
+
+def _fraction_box(
+    zone: tuple[float, float, float, float], width: int, height: int
+) -> tuple[int, int, int, int]:
+    """Zone en fractions de l'image (origine en haut à gauche) ramenée à des pixels."""
+    x, y, w, h = zone
+    left = max(0, min(width - 1, round(x * width)))
+    top = max(0, min(height - 1, round(y * height)))
+    right = max(left + 1, min(width, round((x + w) * width)))
+    bottom = max(top + 1, min(height, round((y + h) * height)))
+    return left, top, right, bottom
+
+
+def for_display(
+    raw: bytes,
+    *,
+    masks: Sequence[tuple[float, float, float, float]] = (),
+    crop: tuple[float, float, float, float] | None = None,
+    max_side: int = 1600,
+) -> bytes:
+    """JPEG à montrer : zones noircies, puis recadrage, puis réduction.
+
+    Les fractions portent sur la capture entière. Masquer puis recadrer : une zone
+    hors du cadre disparaît avec lui. D'autres images (un graphique, une page) pourront
+    passer par le même chemin plus tard.
+    """
+    from PIL import Image, ImageDraw  # noqa: PLC0415
+
+    try:
+        with Image.open(io.BytesIO(raw)) as image:
+            rgb = image.convert("RGB")
+            if masks:
+                draw = ImageDraw.Draw(rgb)
+                width, height = rgb.size
+                for zone in masks:
+                    left, top, right, bottom = _fraction_box(zone, width, height)
+                    draw.rectangle((left, top, right - 1, bottom - 1), fill=(0, 0, 0))
+            if crop is not None:
+                width, height = rgb.size
+                rgb = rgb.crop(_fraction_box(crop, width, height))
+            rgb.thumbnail((max_side, max_side))
+            out = io.BytesIO()
+            rgb.save(out, "JPEG", quality=85)
+            return out.getvalue()
+    except (OSError, ValueError) as exc:
+        raise UnavailableError("Capture illisible.") from exc
 
 
 def _capture_x11() -> bytes:
@@ -87,15 +169,14 @@ def _capture_portal() -> bytes:
             connection.send_and_get_reply(
                 new_method_call(portal, "Screenshot", "sa{sv}", ("", options)), timeout=10
             )
-            signal = connection.recv_until_filtered(responses, timeout=PORTAL_TIMEOUT_S)
+            try:
+                signal = connection.recv_until_filtered(responses, timeout=PORTAL_TIMEOUT_S)
+            except TimeoutError as exc:
+                # La demande est sur l'écran du PC : on le dit, on n'attend pas en silence.
+                raise UnavailableError(portal_refusal(timed_out=True)) from exc
     code, results = signal.body
     if code != 0:
-        raise UnavailableError(
-            "Capture refusée par le bureau (GNOME), pas par Jarvis : la première fois, GNOME "
-            "demande ton accord sur l'écran du PC, et personne n'a répondu ou c'est refusé. "
-            "Depuis Telegram, il faut l'avoir accepté une fois devant le PC ; l'autorisation se "
-            "règle dans les Paramètres de GNOME, section Applications, O-jarvis."
-        )
+        raise UnavailableError(portal_refusal(timed_out=False))
     uri = results.get("uri", ("s", ""))[1]
     path = Path(unquote(urlsplit(uri).path))
     try:

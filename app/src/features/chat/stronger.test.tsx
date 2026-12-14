@@ -26,6 +26,7 @@ function reply(over: Partial<ChatItem> = {}): ChatItem {
     error: null,
     tools: [],
     plans: [],
+    images: [],
     stronger: { model: "deepseek/deepseek-v4-pro", label: "DeepSeek V4 Pro" },
     ...over,
   };
